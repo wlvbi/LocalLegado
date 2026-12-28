@@ -30,15 +30,22 @@ object DexJarConverter {
         val output = File(dexContainer.parentFile, "${dexContainer.nameWithoutExtension}-d2j.jar")
         val header = readHeader(dexContainer)
         if (!isDexFile(header) && !isZipFile(header)) return dexContainer
-        // 先查产物缓存再读源: 命中时不必全量读源容器 (桌面扩展装载每次都走这里)
-        if (isCached(output, dexContainer)) return output
+        // 先查产物缓存再读源: 命中时不必全量读源容器 (桌面扩展装载每次都走这里)。
+        // 命中也要补注入 —— 旧缓存是注入器上线前生成的, 不重跑转换就永远缺那两个类。
+        if (isCached(output, dexContainer)) {
+            Slf4jShimInjector.injectIfMissing(output)
+            return output
+        }
         val bytes = dexContainer.readBytes()
         if (isDexFile(header)) {
-            return produce(output, dexContainer) { tmp -> convertDex(bytes, tmp) }
+            produce(output, dexContainer) { tmp -> convertDex(bytes, tmp) }
+        } else {
+            val (dexEntries, otherEntries) = readZipSplit(bytes)
+            if (dexEntries.isEmpty()) return dexContainer
+            produce(output, dexContainer) { tmp -> mergeToJar(dexEntries, otherEntries, tmp) }
         }
-        val (dexEntries, otherEntries) = readZipSplit(bytes)
-        if (dexEntries.isEmpty()) return dexContainer
-        return produce(output, dexContainer) { tmp -> mergeToJar(dexEntries, otherEntries, tmp) }
+        Slf4jShimInjector.injectIfMissing(output)
+        return output
     }
 
     /** 只读容器头部 4 字节 (dex/zip 魔数足够); 不足 4 字节返回空数组。 */
