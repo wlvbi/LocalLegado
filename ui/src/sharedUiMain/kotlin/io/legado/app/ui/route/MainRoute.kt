@@ -1370,6 +1370,12 @@ private fun ExploreTabContent(
                 platformCapabilities.cancelCheckSource()
             }
 
+            // 项菜单「重新检测」: 只跑这一条。行首红点是上次全量检测写进分组的持久结果,
+            // 源本身可能早已恢复 —— 为一个点重跑全量不划算, 就地单条校验即可复绿/复红。
+            override fun onRecheckSource(source: BookSourcePart) {
+                platformCapabilities.startCheckBookSource(listOf(source.bookSourceUrl))
+            }
+
             // ===== 分组筛选下的批量操作 (对照书源管理 SelectActionBar) =====
             override fun onToggleSelect(item: BookSourcePart, selected: Boolean) {
                 screenModel.dispatch(ExploreUiEvent.ToggleSelect(item, selected))

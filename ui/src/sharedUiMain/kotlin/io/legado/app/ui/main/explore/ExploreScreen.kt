@@ -98,6 +98,7 @@ import legado.ui.generated.resources.ic_network_check
 import legado.ui.generated.resources.login
 import legado.ui.generated.resources.more_menu
 import legado.ui.generated.resources.recheck_all_sources
+import legado.ui.generated.resources.recheck_source
 import legado.ui.generated.resources.refresh
 import legado.ui.generated.resources.search
 import legado.ui.generated.resources.search_book_source
@@ -246,6 +247,14 @@ interface ExploreUiActions {
      * 结果回写分组后由 [BookSourcePart.isCheckFailed] 决定行首状态点红/绿。
      */
     fun onRecheckAllSources()
+
+    /**
+     * 项菜单 - 重新检测**单条**书源。
+     *
+     * 行首状态点是上一次全量检测留下的持久结果 (分组里的"失效"), 源本身可能早已恢复,
+     * 红点就成了误报 —— 与其为了一个点重跑全量, 不如就地只校验这一条。
+     */
+    fun onRecheckSource(item: BookSourcePart)
 
     /** 校验进度卡上的「取消」 */
     fun onCancelRecheck()
@@ -786,6 +795,12 @@ private fun ExploreItemMenu(
             onClick = { onDismiss(); actions.onRefreshSource(item) },
         ) {
             Text(stringResource(Res.string.refresh), color = colors.primaryText)
+        }
+        // 重新检测只跑这一条: 行首红点可能是上次全量检测的误报, 源其实还能打开
+        DropdownMenuItem(
+            onClick = { onDismiss(); actions.onRecheckSource(item) },
+        ) {
+            Text(stringResource(Res.string.recheck_source), color = colors.primaryText)
         }
         DropdownMenuItem(
             onClick = { onDismiss(); actions.onDeleteSource(item) },

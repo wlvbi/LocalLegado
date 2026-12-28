@@ -1599,6 +1599,7 @@
     <string name="copy_complete">Copied successfully</string>
     <string name="check_book_source">Check book sources</string>
     <string name="recheck_all_sources">Re-check all sources</string>
+    <string name="recheck_source">Re-check source</string>
     <string name="progress_show">%1$s      Progress %2$d/%3$d</string>
     <string name="tts_init_failed">TTS initialization failed!</string>
     <string name="sys_file_picker">System file picker</string>
