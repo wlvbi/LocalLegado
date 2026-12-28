@@ -65,11 +65,32 @@ object ChapterContentParserShared {
         }
     }
 
+    /**
+     * 裸图片 URL 兜底。
+     *
+     * 书源的正文规则常直接 `return 图片URL数组`, 而 [io.legado.app.model.analyzeRule.AnalyzeRuleCore.getString]
+     * 对数组走 `List.toString()` → 正文变成 `[https://a.jpg, https://b.jpg]`,
+     * 一个 `<img>` 都没有, 上面 `select("img")` 全空 → 漫画阅读器报「正文没有图片」。
+     *
+     * 只在**正文完全不含标签**时启用: 有标签就说明走的是 HTML 契约,
+     * ` <img data-src="...">` 这类"刻意只认 src"的既有行为不能被兜回来(有用例钉住)。
+     * 且只认带图片扩展名的链接, 免得纯文本里一个普通 http 链接被当成插图。
+     */
+    private val bareImageUrl = Regex(
+        """https?://[^\s"'<>,\])]+\.(?:jpe?g|png|gif|webp|bmp|avif)(?:\?[^\s"'<>,\])]*)?""",
+        RegexOption.IGNORE_CASE,
+    )
+
     fun extractImages(content: String): List<ImgData> {
         val canonical = MixedContentCodec.canonicalize(content)
-        return Ksoup.parseBodyFragment(canonical).body().select("img")
+        val fromTags = Ksoup.parseBodyFragment(canonical).body().select("img")
             .filter { it.hasAttr("src") }
             .map { it.toImgData() }
+        if (fromTags.isNotEmpty()) return fromTags
+        if (canonical.indexOf('<') != -1) return emptyList()
+        return bareImageUrl.findAll(canonical)
+            .map { ImgData(src = it.value, style = "", onclick = "") }
+            .toList()
     }
 
     private fun Element.toImgData() = ImgData(

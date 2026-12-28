@@ -67,4 +67,19 @@ data class BookSourcePart(
         }
     }
 
+    /**
+     * 上一次「校验书源」是否判定这条源失效。
+     *
+     * `CheckSourceShared.checkSource` 失败时无条件 `addGroup("失效")`,
+     * `CheckSourceRunner` 末尾 `bookSourceDao.update(source)` 把分组写回库;
+     * 成功路径则在 `doCheckSource` 开头 `removeInvalidGroups()` 清掉旧标记 ——
+     * 所以 "失效" 这个分组 token 就是**持久化的检测结果**, 重启不丢。
+     * 校验项里还会带 "网站失效"/"js失效"/"校验超时" 等更细的原因组, 但它们都伴随 "失效"。
+     *
+     * 精确匹配单个分组 (而非 contains 子串), 与书源管理里 `group:失效` 的筛选口径一致,
+     * 避免把名字里恰好带"失效"两个字的自定义分组误判成红点。
+     */
+    fun isCheckFailed(): Boolean =
+        bookSourceGroup?.splitNotBlank(AppPattern.splitGroupRegex)?.contains("失效") == true
+
 }

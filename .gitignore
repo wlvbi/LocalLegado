@@ -48,3 +48,7 @@ replay_pid*.log
 # 兼容包构建产物
 compat-pack/
 __pycache__/
+
+# 本地排查产物（临时截图在 .shots/, 其它排查文件在 .scratch/）—— 整个目录不进版本库
+/.scratch/
+/.shots/

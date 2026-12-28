@@ -39,6 +39,7 @@
     <string name="update_log">What\'s new</string>
     <string name="help">Help</string>
     <string name="edit">Edit</string>
+    <string name="expand">Expand</string>
     <string name="to_top">To Top</string>
     <string name="to_bottom">To Bottom</string>
     <string name="login">Login</string>
@@ -1320,6 +1321,7 @@
     <string name="cover_path">Cover path</string>
     <string name="dark_status_icon">Darken the status bar\'s icon color</string>
     <string name="enable">Enable</string>
+    <string name="disable">Disable</string>
     <string name="enable_dangerous_api">Dangerous API</string>
     <string name="enable_dangerous_api_confirm">Warning: Allowing unknown sources to use dangerous APIs can cause unpredictable results. In the worst case, it may lead to app data being cleared or leaked, and locally accessible files being exposed. Please make sure you have audited the code and trust the source, otherwise do not enable this.</string>
     <string name="export_str">Export</string>
@@ -1596,6 +1598,7 @@
     <string name="copy_text">Copy</string>
     <string name="copy_complete">Copied successfully</string>
     <string name="check_book_source">Check book sources</string>
+    <string name="recheck_all_sources">Re-check all sources</string>
     <string name="progress_show">%1$s      Progress %2$d/%3$d</string>
     <string name="tts_init_failed">TTS initialization failed!</string>
     <string name="sys_file_picker">System file picker</string>

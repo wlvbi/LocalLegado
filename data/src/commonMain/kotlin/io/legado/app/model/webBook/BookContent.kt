@@ -15,9 +15,11 @@ import io.legado.app.help.book.isNotShelf
 import io.legado.app.help.book.isRss
 import io.legado.app.help.book.isVideo
 import io.legado.app.help.config.AppConfigProviders
+import io.legado.app.help.http.BackstageWebViewProviders
 import io.legado.app.help.i18n.AppStringKey
 import io.legado.app.help.i18n.appString
 import io.legado.app.help.source.SourceDebugLoggers
+import io.legado.app.model.analyzeRule.AnalyzeRuleCore
 import io.legado.app.model.analyzeRule.AnalyzeRuleFactories
 import io.legado.app.model.analyzeRule.AnalyzeUrlFactories
 import io.legado.app.utils.HtmlFormatter
@@ -230,7 +232,24 @@ object BookContent {
         val nextUrlList = arrayListOf<String>()
         analyzeRule.chapter = chapter
         //获取正文
-        val content = analyzeRule.getString(contentRule.content, unescape = false)
+        var content = analyzeRule.getString(contentRule.content, unescape = false)
+        // 正文规则在原始 HTML 上取空 → 多半是"正文由页面 JS 异步写入"的站 (书海阁等):
+        // 规则里写的 class 只有渲染之后才存在, 纯 HTTP 抓到的正文里根本没有。
+        // 用后台 WebView 打开本章等 DOM 就绪, 再拿渲染后的整页重跑同一条规则。
+        val contentRuleStr = contentRule.content
+        if (content.isBlank() && !contentRuleStr.isNullOrBlank()) {
+            val rendered = renderBodyForRule(baseUrl, contentRuleStr, bookSource, analyzeRule)
+            if (rendered != null) {
+                analyzeRule.setContent(rendered, baseUrl)
+                val retried = analyzeRule.getString(contentRuleStr, unescape = false)
+                if (retried.isNotBlank()) {
+                    SourceDebugLoggers.log(
+                        bookSource.bookSourceUrl, "◇正文规则在原始 HTML 取空, 改用 WebView 渲染后命中", printLog
+                    )
+                    content = retried
+                }
+            }
+        }
         //获取下一页链接
         if (getNextPageUrl) {
             val nextUrlRule = contentRule.nextContentUrl
@@ -243,5 +262,107 @@ object BookContent {
             }
         }
         return Pair(content, nextUrlList)
+    }
+
+    /**
+     * 正文规则取空时的兜底: 后台 WebView 渲染本章, 返回整页 HTML 供规则重跑。
+     *
+     * # 为什么要兜
+     *
+     * 书海阁 (book.washai.net) 这类站的正文**不在 HTML 里**: 章节页的
+     * `<div id="showReading">` 是空的, 页面 `book_content_page.js` 调
+     * `GET /book/queryReadPage` (带 `FrontGuard.signBookRequest` 签名头) 拿回
+     * `contentHtml`, 再 `$("#showReading").html(...)` 塞进去 —— 规则里写的
+     * `.readChapterPrimaryBlock .readChapterAppendBody` 只有渲染之后才存在,
+     * 所以书源 JSON 一个字都不用改, 纯 HTTP 抓正文永远是空的。
+     * 那个接口还带签名 + `X-Browser-Renew` 阅读凭证, 直接 ajax 复刻不了,
+     * 只能靠真实浏览器上下文 (原版 app 端本来就是这么兜住的)。
+     *
+     * # 怎么判断"页面就绪"
+     *
+     * 注入脚本轮询**规则自己的 CSS 选择器** —— 选择器出现 = 页面已经把正文写进 DOM,
+     * 此刻返回整页 `outerHTML`; 一直不出现则第 6 次 (约 5.5s) 主动放弃,
+     * 不去吃引擎 `MAX_JS_RETRY = 30` 次 × 1s 的上限, 免得 VIP 章/真没正文时白等 30 秒。
+     *
+     * 只对**首段是 CSS 规则**的正文规则做: 选择器是天然的就绪判据且能安全取出;
+     * JS/XPath 规则取不出可靠判据, 不猜, 返回 null (行为与兜底之前完全一致)。
+     * 没装 WebView / 站点打不开同样返回 null —— 兜底失败绝不能把异常抛给阅读页。
+     *
+     * @return 渲染后的整页 HTML; 无法兜底时 null
+     */
+    private suspend fun renderBodyForRule(
+        baseUrl: String,
+        ruleStr: String,
+        bookSource: BookSource,
+        analyzeRule: AnalyzeRuleCore,
+    ): String? {
+        if (baseUrl.isBlank() || ruleStr.isBlank()) return null
+        val first = runCatching { analyzeRule.splitSourceRule(ruleStr).firstOrNull() }
+            .getOrNull() ?: return null
+        if (first.mode != AnalyzeRuleCore.Mode.Default) return null
+        val selector = cssSelectorOf(first.rule) ?: return null
+        val script = waitScriptFor(selector)
+        return try {
+            BackstageWebViewProviders.get()
+                .create(
+                    url = baseUrl,
+                    tag = bookSource.getKey(),
+                    headerMap = bookSource.getHeaderMap(),
+                    javaScript = script,
+                    delayTime = 500L,
+                )
+                .getStrResponse()
+                .body
+                ?.takeIf { it.isNotBlank() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * 从首段规则取 CSS 选择器: 先切掉 `##替换段`, 再切掉 `@属性/html/text` 后缀。
+     *
+     * `@` 后必须是单纯后缀 (html/text/href/src/...) 才认 —— 否则宁可不兜底,
+     * 也不要拿一段不是选择器的东西去 `querySelector` (会一直等满超时)。
+     */
+    internal fun cssSelectorOf(rule: String): String? {
+        val base = rule.substringBefore("##").trim()
+        if (base.isEmpty() || base.startsWith("@")) return null
+        val at = base.indexOf('@')
+        if (at < 0) return base
+        if (at == 0) return null
+        if (!base.substring(at + 1).matches(Regex("[A-Za-z][A-Za-z0-9_]*"))) return null
+        return base.substring(0, at).trim().takeIf { it.isNotEmpty() }
+    }
+
+    /** 注入脚本: 轮询选择器, 命中或第 6 次仍落空时返回整页 HTML (见 [renderBodyForRule])。 */
+    internal fun waitScriptFor(selector: String): String {
+        val sel = buildString {
+            append('"')
+            selector.forEach { ch ->
+                when (ch) {
+                    '\\' -> append("\\\\")
+                    '"' -> append("\\\"")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    else -> append(ch)
+                }
+            }
+            append('"')
+        }
+        return """
+            (function(){
+              var w = window;
+              w.__legadoRenderWait = (w.__legadoRenderWait || 0) + 1;
+              var ok = false;
+              try { ok = !!document.querySelector($sel); } catch (e) { ok = false; }
+              if (ok || w.__legadoRenderWait > 5) {
+                return document.documentElement.outerHTML;
+              }
+              return "";
+            })()
+        """.trimIndent()
     }
 }

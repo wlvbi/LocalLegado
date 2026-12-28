@@ -343,7 +343,15 @@ fun LegadoApp(
         }
         LaunchedEffect(Unit) {
             withContext(IoDispatcher) {
-                TempBookPersistence.cleanOrphanedTemporaryDirs()
+                // 启动期后台任务一律不能把组合带跑: 抛出去 = Compose 未捕获异常 = 组合终止,
+                // 窗口留着最后一帧、所有按钮点不动。与上面 applyCurrentPolicy 同款兜底。
+                try {
+                    TempBookPersistence.cleanOrphanedTemporaryDirs()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    AppLog.put("冷启动清理暂存目录失败", e)
+                }
             }
         }
         LaunchedEffect(Unit) {

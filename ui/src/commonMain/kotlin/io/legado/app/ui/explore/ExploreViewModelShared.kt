@@ -71,4 +71,49 @@ class ExploreViewModelShared(
             SourceHelp.deleteBookSource(source.bookSourceUrl)
         }
     }
+
+    /**
+     * 启用/禁用书源 (发现页行内菜单用, 免进书源管理)。
+     *
+     * 走 `bookSourceDao.enable(url, !enabled)` —— 与书源管理的开关同一条 SQL
+     * (`update book_sources set enabled = ...`), 状态双向绑定 `flowExplore` 的上游,
+     * 改完列表与状态点会随 Flow 自动刷新。
+     *
+     * @param source 当前书源; 取反后的目标态写库
+     */
+    fun toggleEnable(source: BookSourcePart) {
+        scope.launch(IoDispatcher) {
+            appDb.bookSourceDao.enable(source.bookSourceUrl, !source.enabled)
+        }
+    }
+
+    /**
+     * 批量删除书源 (发现页分组筛选下的批量操作, 对照书源管理的 delSelection)。
+     *
+     * 走 [SourceHelp.deleteBookSourceParts] —— 与单条 [deleteSource] 同一条链路
+     * (删库 + 清相关缓存), 只是把 N 次 IO 合成一次协程。
+     *
+     * @param sources 待删除的书源 (由调用方从当前筛选结果里挑出选中项)
+     */
+    fun deleteSources(sources: List<BookSourcePart>) {
+        if (sources.isEmpty()) return
+        scope.launch(IoDispatcher) {
+            SourceHelp.deleteBookSourceParts(sources)
+        }
+    }
+
+    /**
+     * 批量启用/禁用书源 (发现页批量操作)。
+     *
+     * 走 `bookSourceDao.enable(enabled, bookSources)` —— 与书源管理批量栏的
+     * 「启用所选/禁用所选」同一条 SQL, 改完列表与行首状态点随 Flow 自动刷新。
+     *
+     * @param sources 目标书源; [enabled] 目标态 (非取反)
+     */
+    fun enableSources(sources: List<BookSourcePart>, enabled: Boolean) {
+        if (sources.isEmpty()) return
+        scope.launch(IoDispatcher) {
+            appDb.bookSourceDao.enable(enabled, sources)
+        }
+    }
 }

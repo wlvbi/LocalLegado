@@ -339,4 +339,36 @@ class ChapterContentParserSharedTest {
             mixedParsed.text,
         )
     }
+
+    /**
+     * 书源正文规则常直接 `return 图片URL数组`, getString 对数组走 `List.toString()`
+     * → 正文是 `[https://a.jpg, https://b.jpg]`, 一个 `<img>` 都没有 → 漫画阅读器报
+     * 「正文没有图片」。这里钉住无标签时的裸 URL 兜底。
+     */
+    @Test
+    fun `正文是裸图片 URL 列表时按链接兜底提取`() {
+        val content =
+            "　　[https://cdn.example.com/a/01/bc/abc123.jpg, https://cdn.example.com/c/de/f0/def456.png]"
+        assertEquals(
+            listOf(
+                "https://cdn.example.com/a/01/bc/abc123.jpg",
+                "https://cdn.example.com/c/de/f0/def456.png",
+            ),
+            ChapterContentParserShared.extractImages(content).map { it.src },
+        )
+    }
+
+    @Test
+    fun `正文带标签时不走裸 URL 兜底`() {
+        // <img data-src> 是"只认 src"的既有行为, 兜底不能把它救回来
+        assertTrue(
+            ChapterContentParserShared.extractImages(
+                """<img data-src="https://cdn.example.com/x.jpg">"""
+            ).isEmpty(),
+        )
+        // 普通网页链接不算插图
+        assertTrue(
+            ChapterContentParserShared.extractImages("参见 https://example.com/page.html").isEmpty(),
+        )
+    }
 }

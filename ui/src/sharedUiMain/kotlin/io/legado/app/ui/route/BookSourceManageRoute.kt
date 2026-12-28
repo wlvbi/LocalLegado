@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import io.legado.app.constant.EventBus
+import io.legado.app.data.AppDbProviders
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.help.config.HelpVersion
 import io.legado.app.help.config.LocalConfigKeys
@@ -301,6 +302,20 @@ fun BookSourceManageRoute(
             onDel = { delTarget = it },
             onDelSelection = { showDelSelection = true },
             onCancelCheckSource = { PlatformCapabilityProviders.get().cancelCheckSource() },
+            // 顶栏「重新检测全部」: 不选中也一键全检。跑完本页的 CHECK_SOURCE_DONE 处理会
+            // 自动把结果筛到 group:失效, 接着全选+删除即可一次清掉 (与发现页同一条流水线)
+            onCheckSource = {
+                scope.launch {
+                    val urls = withContext(IoDispatcher) {
+                        AppDbProviders.get().bookSourceDao.allPart().map { it.bookSourceUrl }
+                    }
+                    if (urls.isEmpty()) {
+                        Toasters.get().toast("没有可检测的书源")
+                        return@launch
+                    }
+                    PlatformCapabilityProviders.get().startCheckBookSource(urls)
+                }
+            },
             onAddBookSource = { PlatformCapabilityProviders.get().addBookSource() },
             onImportLocal = {
                 // 对照 ReplaceRuleRoute onImportLocal: 文件选择器 + ImportBookSourceViewModelShared

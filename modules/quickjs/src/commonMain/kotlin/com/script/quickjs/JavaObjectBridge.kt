@@ -580,6 +580,14 @@ object JavaObjectBridge {
         dangerousApi: Boolean
     ): Any? {
         return when (methodName) {
+            // JS 数组字符串化是逗号拼接 (Array.prototype.toString), 不是 Kotlin 的 "[a, b]"。
+            // 书源里 `out=[url];out;`、`域名 + result` 这类写法全靠这个语义 ——
+            // 走 Java toString 会拼出 `https://host[/book/x.html]`, 拿去请求直接
+            // `Invalid URL host: "host["` (笔趣阁 nextContentUrl 实测)。
+            "toString" -> if (args.isEmpty()) {
+                javaToJsResult(jsArrayToString(list), dangerousApi)
+            } else NO_RESULT
+
             "size" -> if (args.isEmpty()) javaToJsResult(list.size, dangerousApi) else NO_RESULT
             "isEmpty" -> if (args.isEmpty()) javaToJsResult(
                 list.isEmpty(),
@@ -657,6 +665,21 @@ object JavaObjectBridge {
             } else NO_RESULT
 
             else -> NO_RESULT
+        }
+    }
+
+    /**
+     * 对齐 JS `Array.prototype.toString`: 逗号拼接, `null` 变空串, 嵌套数组递归。
+     *
+     * 只用于把 Kotlin List 交给 JS 侧做字符串化的场合 (见 [callListMethod] 的 `toString`)。
+     * 元素是普通对象时仍走其 `toString()` —— JS 那边是 `[object Object]`,
+     * 这里保持 Kotlin 的 `{k=v}`, 不引入新的行为分叉。
+     */
+    private fun jsArrayToString(list: List<*>): String = list.joinToString(",") { item ->
+        when (item) {
+            null -> ""
+            is List<*> -> jsArrayToString(item)
+            else -> item.toString()
         }
     }
 

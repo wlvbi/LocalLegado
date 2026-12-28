@@ -170,8 +170,22 @@ object TempBookPersistence {
 
     /** 冷启动清理上一次进程遗留且未被书架引用的孤儿暂存目录（每进程至多跑一次）。 */
     suspend fun cleanOrphanedTemporaryDirs() {
+        // FileBookAccessor 由 Main.kt 在窗口显示**之后**注册, 而本函数跑在 LegadoApp 首次组合的
+        // LaunchedEffect 里 —— 两者是竞态, 早到就抛 IllegalStateException。
+        // 抛出去会被 Compose 当未捕获异常处理并**终止组合**: 窗口留着最后一帧, 所有按钮点不动
+        // (实测表现为"启动后点击不了", 且时好时坏 —— 上次跑赢了竞态就没事)。
+        // 这是纯清理, 拿不到 provider 就跳过; 必须放在 compareAndSet **之前**,
+        // 否则一次性标志已被消耗, 本进程再也不会清理。
+        val fileBook = try {
+            FileBookProviders.get()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            AppLog.put("冷启动暂存目录清理跳过: FileBookProviders 未注册", e)
+            return
+        }
         if (!cleaned.compareAndSet(false, true)) return
-        FileBookProviders.get().cleanOrphanedTransientFiles()
+        fileBook.cleanOrphanedTransientFiles()
         val root = tempBooksRoot()
         val subDirs = FileUtilsCommon.listSubDirs(root)
         if (subDirs.isEmpty()) return

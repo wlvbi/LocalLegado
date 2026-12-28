@@ -39,6 +39,7 @@
     <string name="update_log">更新日志</string>
     <string name="help">帮助</string>
     <string name="edit">编辑</string>
+    <string name="expand">展开</string>
     <string name="to_top">置顶</string>
     <string name="to_bottom">置底</string>
     <string name="login">登录</string>
@@ -1387,6 +1388,7 @@ Windows: winget install shinchiro.mpv 或 scoop install mpv,
     <string name="cover_path">封面地址</string>
     <string name="dark_status_icon">深色状态栏图标</string>
     <string name="enable">启用</string>
+    <string name="disable">禁用</string>
     <string name="enable_dangerous_api">高危API</string>
     <string name="enable_dangerous_api_confirm">注意，允许未知来源的源使用高危API会造成无法预测的结果，最严重的情况下会导致软件数据被清除、泄露，本地可访问文件泄露等，请确保你审计代码并信任该源，否则请不要启用。</string>
     <string name="export_str">导出</string>
@@ -1663,6 +1665,7 @@ Windows: winget install shinchiro.mpv 或 scoop install mpv,
     <string name="copy_text">拷贝内容</string>
     <string name="copy_complete">已拷贝</string>
     <string name="check_book_source">校验书源</string>
+    <string name="recheck_all_sources">重新检测全部</string>
     <string name="progress_show">%1$s      进度 %2$d/%3$d</string>
     <string name="tts_init_failed">TTS 初始化失败！</string>
     <string name="sys_file_picker">系统文件选择器</string>

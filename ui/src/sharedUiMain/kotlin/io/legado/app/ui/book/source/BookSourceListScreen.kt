@@ -80,6 +80,7 @@ import legado.ui.generated.resources.help
 import legado.ui.generated.resources.ic_edit
 import legado.ui.generated.resources.ic_groups
 import legado.ui.generated.resources.ic_more_vert
+import legado.ui.generated.resources.ic_network_check
 import legado.ui.generated.resources.ic_sort
 import legado.ui.generated.resources.import_local
 import legado.ui.generated.resources.import_on_line
@@ -89,6 +90,7 @@ import legado.ui.generated.resources.menu_action_group
 import legado.ui.generated.resources.more_menu
 import legado.ui.generated.resources.need_login
 import legado.ui.generated.resources.no_group
+import legado.ui.generated.resources.recheck_all_sources
 import legado.ui.generated.resources.search
 import legado.ui.generated.resources.search_book_source
 import legado.ui.generated.resources.show_source_icon
@@ -304,6 +306,11 @@ data class BookSourceListCallbacks(
     val onDel: (BookSourcePart) -> Unit = {},
     val onDelSelection: () -> Unit = {},
     val onCancelCheckSource: () -> Unit = {},
+    /**
+     * 顶栏「重新检测全部」: 与发现页同一个按钮、同一条校验流水线。
+     * 批量校验本页已由 [onSelectActions] 的「校验所选」覆盖, 这里补的是不选中也一键全检。
+     */
+    val onCheckSource: () -> Unit = {},
     val onAddBookSource: () -> Unit = {},
     val onImportLocal: () -> Unit = {},
     val onImportOnline: () -> Unit = {},
@@ -387,6 +394,15 @@ private fun BookSourceActions(state: BookSourceListState, callbacks: BookSourceL
                 MenuItem(group) { showGroup = false; callbacks.onQueryChange("group:$group") }
             }
         }
+    }
+    // 重新检测全部: 批量校验走下方批量栏的「校验所选」, 这里给一个不选中也能一键全检的入口
+    // (与发现页顶栏同一个图标、同一条 CheckSourceShared 流水线)
+    IconButton(onClick = callbacks.onCheckSource) {
+        Icon(
+            painter = painterResource(Res.drawable.ic_network_check),
+            contentDescription = stringResource(Res.string.recheck_all_sources),
+            tint = colors.primaryText,
+        )
     }
     OverflowMenu { dismiss ->
         MenuItem(strAddBookSource) { dismiss(); callbacks.onAddBookSource() }
@@ -688,9 +704,13 @@ private fun BookSourceIcon(
     }
 }
 
-/** 底部校验进度卡 (对照 view_check_source_progress: card_background + 转圈 + 文案 + 取消)。 */
+/**
+ * 底部校验进度卡 (对照 view_check_source_progress: card_background + 转圈 + 文案 + 取消)。
+ *
+ * 发现页顶栏的「重新检测全部」复用本卡, 故不设 private。
+ */
 @Composable
-private fun CheckSourceProgress(msg: String, onCancel: () -> Unit) {
+fun CheckSourceProgress(msg: String, onCancel: () -> Unit) {
     val colors = AppTheme.colors
     Row(
         Modifier

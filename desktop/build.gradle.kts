@@ -562,6 +562,24 @@ private fun registerNativeBridgeTask(
         } catch (e: Throwable) {
             logger.warn("[$tag] native build failed: ${e.message}")
         }
+        // 多配置生成器 (Visual Studio) 把产物写进 <outputDir>/<Config>/ 子目录 (踩过:
+        // wndchrome/smtc 落在 .../native/Release/), 而下游 copyWndChromeNativeToResources 的
+        // include("*.dll") 只扫根目录、findNativeLibrary() 也只看根目录 —— DLL 既进不了包
+        // 也找不到, 运行期报 "native library not found"。这里统一拍平到 outputDir 根。
+        // 只在根目录那份更新时才覆盖: 单配置生成器 (MinGW Makefiles) 直接写根目录,
+        // 无条件覆盖会让上一轮残留的 Release/ 旧 DLL 把刚编出来的盖掉。
+        outputDir.listFiles()
+            ?.filter { it.isDirectory }
+            ?.forEach { cfgDir ->
+                cfgDir.listFiles()
+                    ?.filter { it.isFile && it.extension.equals("dll", ignoreCase = true) }
+                    ?.forEach { dll ->
+                        val dest = outputDir.resolve(dll.name)
+                        if (dest.exists() && dest.lastModified() >= dll.lastModified()) return@forEach
+                        dll.copyTo(dest, overwrite = true)
+                        logger.lifecycle("[$tag] flattened ${dll.relativeTo(outputDir)} -> ${outputDir.name}")
+                    }
+            }
     }
 }
 

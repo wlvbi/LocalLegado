@@ -398,7 +398,13 @@ class ImportBookSourceViewModelShared(
                 val obj = item as? JsonObject ?: throw NoStackTraceException("不是书源")
                 when {
                     obj.containsKey("bookSourceUrl") -> {
-                        val source = GSON.fromJsonObject<BookSource>(item.toString()).getOrElse {
+                        // 旧版扁平书源 (ruleSearchList / ruleBookName / bookSourceType:"漫画")
+                        // 必须先归一化再解码: 解析器 ignoreUnknownKeys=true, 不转换的话
+                        // 规则键被静默吞掉 → 搜索/发现/正文全空; 而类型是中文字符串时
+                        // 直接 JsonDecodingException → 整条被判「不是书源」。
+                        // URL 导入与本地 JSON 导入都汇到这里, 一处覆盖两种入口。
+                        val normalized = LegacyBookSourceAdapter.normalize(obj)
+                        val source = GSON.fromJsonObject<BookSource>(normalized.toString()).getOrElse {
                             throw NoStackTraceException("不是书源")
                         }
                         if (source.bookSourceUrl.isBlank()) throw NoStackTraceException("不是书源")

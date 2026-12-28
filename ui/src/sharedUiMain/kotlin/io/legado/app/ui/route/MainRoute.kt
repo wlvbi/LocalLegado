@@ -1252,15 +1252,20 @@ private fun ExploreTabContent(
             expandedKinds = screenState.expandedKinds,
             loadingUrl = screenState.loadingUrl,
             listState = listState,
+            selected = screenState.selected,
         )
     }
 
     // 平台对话框状态 (对照 ExploreRoute 同名状态)
     var pendingDeleteSource by remember { mutableStateOf<BookSourcePart?>(null) }
+    var pendingDeleteSelection by remember { mutableStateOf(false) }
     var pendingRemovePin by remember { mutableStateOf<PinnedExplore?>(null) }
     var kindError by remember { mutableStateOf<ExploreKind?>(null) }
 
-    val actions = remember(navigator, screenModel, scope) {
+    // 校验走平台能力 (桌面 DesktopCheckSource / 安卓 CheckSourceService / iOS、鸿蒙各自调度)
+    val platformCapabilities = LocalPlatformCapabilities.current
+
+    val actions = remember(navigator, screenModel, scope, platformCapabilities) {
         object : ExploreUiActions {
             override fun onSearch(query: String) {
                 screenModel.dispatch(ExploreUiEvent.SetSearch(query))
@@ -1341,6 +1346,51 @@ private fun ExploreTabContent(
             override fun onDeleteSource(source: BookSourcePart) {
                 pendingDeleteSource = source
             }
+
+            override fun onToggleEnable(source: BookSourcePart) {
+                screenModel.dispatch(ExploreUiEvent.ToggleEnable(source))
+            }
+
+            // 顶栏「重新检测全部」: 不像书源管理那样要先选中, 直接把库里全部书源丢给校验流水线。
+            // 结果回写"失效"分组后由 BookSourcePart.isCheckFailed 决定行首红/绿点
+            override fun onRecheckAllSources() {
+                scope.launch {
+                    val urls = withContext(IoDispatcher) {
+                        AppDbProviders.get().bookSourceDao.allPart().map { it.bookSourceUrl }
+                    }
+                    if (urls.isEmpty()) {
+                        Toasters.get().toast("没有可检测的书源")
+                        return@launch
+                    }
+                    platformCapabilities.startCheckBookSource(urls)
+                }
+            }
+
+            override fun onCancelRecheck() {
+                platformCapabilities.cancelCheckSource()
+            }
+
+            // ===== 分组筛选下的批量操作 (对照书源管理 SelectActionBar) =====
+            override fun onToggleSelect(item: BookSourcePart, selected: Boolean) {
+                screenModel.dispatch(ExploreUiEvent.ToggleSelect(item, selected))
+            }
+
+            override fun onSelectAll(all: Boolean) {
+                screenModel.dispatch(ExploreUiEvent.SelectAll(all))
+            }
+
+            override fun onRevertSelection() {
+                screenModel.dispatch(ExploreUiEvent.RevertSelection)
+            }
+
+            // 删除不可逆, 与单条删除同样先确认 (对照书源管理 delSelection 的 alert)
+            override fun onDeleteSelection() {
+                pendingDeleteSelection = true
+            }
+
+            override fun onEnableSelection(enabled: Boolean) {
+                screenModel.dispatch(ExploreUiEvent.EnableSelection(enabled))
+            }
         }
     }
 
@@ -1368,6 +1418,19 @@ private fun ExploreTabContent(
             message = stringResource(Res.string.sure_del) + "\n" + src.bookSourceName,
             okButton = AlertButton(stringResource(Res.string.ok)) {
                 screenModel.dispatch(ExploreUiEvent.DeleteSource(src))
+            },
+            cancelButton = AlertButton(stringResource(Res.string.cancel)),
+        )
+    }
+
+    // 批量删除确认 (对照书源管理 delSelection: alert(draw, sure_del))
+    if (pendingDeleteSelection) {
+        AppAlertDialog(
+            onDismissRequest = { pendingDeleteSelection = false },
+            title = stringResource(Res.string.draw),
+            message = stringResource(Res.string.sure_del),
+            okButton = AlertButton(stringResource(Res.string.ok)) {
+                screenModel.dispatch(ExploreUiEvent.DeleteSelection)
             },
             cancelButton = AlertButton(stringResource(Res.string.cancel)),
         )

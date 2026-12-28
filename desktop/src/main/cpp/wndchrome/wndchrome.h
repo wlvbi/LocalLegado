@@ -20,6 +20,20 @@
 #ifndef LEGADO_WNDCHROME_H
 #define LEGADO_WNDCHROME_H
 
+/*
+ * 导出标记。
+ * MSVC 对没有 __declspec(dllexport) 的 SHARED 库**一个符号都不导出**; MinGW/GCC 则默认全导出,
+ * 所以这份源码在 MinGW 下"看着能用", 一旦 cmake 走了 Visual Studio 生成器就整库零导出 ——
+ * JNA Native.load 里 GetProcAddress("lgchrome_set_message_hook") 报"找不到指定的程序",
+ * 异常抛在 AWT EDT 的初次组合里, 窗口停在最后一帧、所有按钮点不动 (Responding=True 但 CPU 为 0)。
+ * 与 smtc_bridge.c 的 __declspec(dllexport) 同一惯例; 标在原型上, 定义处自动继承。
+ */
+#if defined(_WIN32)
+#define LGCHROME_API __declspec(dllexport)
+#else
+#define LGCHROME_API
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -82,17 +96,17 @@ typedef int (*lgchrome_msg_cb)(unsigned int msg, long long wparam, long long lpa
  *            (拿不到时标题栏区拖拽会失效, 因为 Canvas 会吃掉 WM_NCHITTEST)
  * 幂等: 已挂载时返回 LGC_OK 且不重复挂。
  */
-int lgchrome_attach(void *hwndFrame, void *hwndCanvas);
+LGCHROME_API int lgchrome_attach(void *hwndFrame, void *hwndCanvas);
 
 /* 卸载 (还原两层 subclass, 销毁控制条子窗口, 关闭 GDI+)。无状态时无害。 */
-void lgchrome_detach(void);
+LGCHROME_API void lgchrome_detach(void);
 
 /*
  * 注册窗口消息钩子 (可传 NULL 清除)。见 lgchrome_msg_cb。
  * 编译期白名单: WM_DWMSENDICONICTHUMBNAIL(0x0323) / WM_DWMSENDICONICLIVEPREVIEWBITMAP(0x0326) /
  * WM_COMMAND(0x0111) / WM_SETTINGCHANGE(0x001A, 系统深/浅色切换); 运行期号见 lgchrome_add_hook_message。
  */
-void lgchrome_set_message_hook(lgchrome_msg_cb cb);
+LGCHROME_API void lgchrome_set_message_hook(lgchrome_msg_cb cb);
 
 /*
  * 往白名单追加一个消息号, 供 RegisterWindowMessage 这类**运行期才知道号**的消息用
@@ -102,26 +116,26 @@ void lgchrome_set_message_hook(lgchrome_msg_cb cb);
  * hot path (鼠标移动 / 命中测试 / 窗口位置变化) 绝对不许加, 否则必卡死 (见 wndchrome.c 线程纪律)。
  * 幂等 (重复添加同一号不重复占槽); 槽位有限, 满了忽略并置 LGC_ERR_HOOK_FULL。
  */
-void lgchrome_add_hook_message(unsigned int msg);
+LGCHROME_API void lgchrome_add_hook_message(unsigned int msg);
 
 /* 注册回调 (可传 NULL 清除)。应在 attach 之前调用。 */
-void lgchrome_set_callbacks(lgchrome_action_cb onAction, lgchrome_metrics_cb onMetrics);
+LGCHROME_API void lgchrome_set_callbacks(lgchrome_action_cb onAction, lgchrome_metrics_cb onMetrics);
 
 /*
  * 控制条高度 (物理像素)。Kotlin 侧用 40dp * density 换算后传入。
  * 注意: 与 JBR 相反 —— JBR 的 setHeight 收逻辑单位由 native 自乘 scale, 本桥收物理像素不做缩放。
  */
-void lgchrome_set_caption_height(int heightPx);
+LGCHROME_API void lgchrome_set_caption_height(int heightPx);
 
 /* 应用名 (UTF-16, 以 0 结尾)。传 NULL 清空。 */
-void lgchrome_set_title(const unsigned short *utf16Text);
+LGCHROME_API void lgchrome_set_title(const unsigned short *utf16Text);
 
 /*
  * 位图资源: 直接复用 Compose 侧现有图标资源, 避免在 C 里重画导致样式漂移。
  * slot: 0=应用图标, 1=深浅色切换图标 (随主题变化时重新推送即可)
  * pixels: 预乘 alpha 的 BGRA (每像素 4 字节, 行优先, 无 padding); 传 NULL 清除该 slot
  */
-void lgchrome_set_bitmap(int slot, const void *bgraPremultiplied, int width, int height);
+LGCHROME_API void lgchrome_set_bitmap(int slot, const void *bgraPremultiplied, int width, int height);
 
 /*
  * 配色。全部为 0xAARRGGBB。
@@ -135,7 +149,7 @@ void lgchrome_set_bitmap(int slot, const void *bgraPremultiplied, int width, int
  *   深底 hover  = bg 每通道 +13, pressed = +26
  *   关闭键 hover 恒 0xFFC42B1C (Win11 实测, 不随主题), pressed 略暗
  */
-void lgchrome_set_theme(unsigned int bg, unsigned int fg, int dark, int inactiveAlpha);
+LGCHROME_API void lgchrome_set_theme(unsigned int bg, unsigned int fg, int dark, int inactiveAlpha);
 
 /*
  * 全屏挂起。fullscreen=1 时:
@@ -145,13 +159,13 @@ void lgchrome_set_theme(unsigned int bg, unsigned int fg, int dark, int inactive
  * 必须由 DesktopFullscreenController 在**改窗口样式之前**调用 (它会去 WS_CAPTION|WS_THICKFRAME,
  * 而本桥依赖窗口带 caption 样式), 退出全屏时在还原样式**之后**调 0。
  */
-void lgchrome_set_fullscreen(int fullscreen);
+LGCHROME_API void lgchrome_set_fullscreen(int fullscreen);
 
 /* 最近一次失败的错误码 (LGC_*); 成功调用不清零上次的值, 仅供诊断。 */
-int lgchrome_last_error(void);
+LGCHROME_API int lgchrome_last_error(void);
 
 /* 最近一次 Win32/HRESULT 原始错误值 (GetLastError 或 HRESULT), 供诊断。 */
-int lgchrome_last_os_error(void);
+LGCHROME_API int lgchrome_last_os_error(void);
 
 #ifdef __cplusplus
 }

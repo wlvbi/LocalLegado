@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Box
@@ -28,12 +29,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.DropdownMenuItem
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,15 +54,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.legado.app.constant.EventBus
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.PinnedExplore
 import io.legado.app.data.entities.rule.ExploreKind
 import io.legado.app.data.entities.rule.RowUi
+import io.legado.app.model.Debug
+import io.legado.app.ui.book.source.CheckSourceProgress
+import io.legado.app.ui.compose.component.AppCheckbox
 import io.legado.app.ui.compose.component.AppDropdownMenu
 import io.legado.app.ui.compose.component.AppFilletTextButton
 import io.legado.app.ui.compose.component.AppSearchField
 import io.legado.app.ui.compose.component.GridPackLayout
+import io.legado.app.ui.compose.component.SelectAction
+import io.legado.app.ui.compose.component.SelectActionBar
 import io.legado.app.ui.compose.component.estimateGridHeight
 import io.legado.app.ui.compose.component.listItemFocus
 import io.legado.app.ui.compose.component.toGridPackSpec
@@ -68,17 +77,27 @@ import io.legado.app.ui.compose.platform.platformStatusBarPadding
 import io.legado.app.ui.compose.theme.AppTheme
 import io.legado.app.ui.compose.theme.AppTheme.DesignTokens
 import io.legado.app.ui.compose.theme.LocalEInk
+import io.legado.app.utils.FlowBus
 import kotlinx.coroutines.delay
 import legado.ui.generated.resources.Res
 import legado.ui.generated.resources.delete
+import legado.ui.generated.resources.disable
+import legado.ui.generated.resources.disable_selection
 import legado.ui.generated.resources.edit
+import legado.ui.generated.resources.enable
+import legado.ui.generated.resources.enable_selection
+import legado.ui.generated.resources.expand
 import legado.ui.generated.resources.explore_empty
 import legado.ui.generated.resources.favorite
 import legado.ui.generated.resources.group
 import legado.ui.generated.resources.ic_arrow_back
 import legado.ui.generated.resources.ic_arrow_right
 import legado.ui.generated.resources.ic_groups
+import legado.ui.generated.resources.ic_more_vert
+import legado.ui.generated.resources.ic_network_check
 import legado.ui.generated.resources.login
+import legado.ui.generated.resources.more_menu
+import legado.ui.generated.resources.recheck_all_sources
 import legado.ui.generated.resources.refresh
 import legado.ui.generated.resources.search
 import legado.ui.generated.resources.search_book_source
@@ -160,6 +179,8 @@ data class ExploreUiState(
     val expandedKinds: List<ExploreKind>,
     val loadingUrl: String?,
     val listState: LazyListState,
+    /** 批量选中态 (分组筛选下的批量操作); 换筛选条件即清空, 详见 ExploreScreenState.selected */
+    val selected: Set<String> = emptySet(),
 )
 
 /**
@@ -214,6 +235,37 @@ interface ExploreUiActions {
 
     /** 项菜单 - 删除 (调 viewModel.deleteSource) */
     fun onDeleteSource(source: BookSourcePart)
+
+    /** 项菜单 - 启用/禁用 (调 viewModel.toggleEnable), 免进书源管理 */
+    fun onToggleEnable(source: BookSourcePart)
+
+    /**
+     * 顶栏「重新检测全部」: 不选中任何源也直接把**全部**书源跑一遍校验。
+     *
+     * 走的是书源管理同一套 [io.legado.app.model.CheckSourceShared] 校验流水线,
+     * 结果回写分组后由 [BookSourcePart.isCheckFailed] 决定行首状态点红/绿。
+     */
+    fun onRecheckAllSources()
+
+    /** 校验进度卡上的「取消」 */
+    fun onCancelRecheck()
+
+    // ===== 批量操作 (分组筛选下进入批量模式, 对照书源管理的 SelectActionBar) =====
+
+    /** 勾选/取消勾选一条 (批量模式下点行或行首复选框) */
+    fun onToggleSelect(item: BookSourcePart, selected: Boolean)
+
+    /** 全选 / 取消全选 (作用域 = 当前筛选出的列表) */
+    fun onSelectAll(all: Boolean)
+
+    /** 反选 */
+    fun onRevertSelection()
+
+    /** 批量删除: 宿主先弹确认框, 确认后真正落库 */
+    fun onDeleteSelection()
+
+    /** 批量启用/禁用 (与书源管理批量栏同一条 SQL) */
+    fun onEnableSelection(enabled: Boolean)
 }
 
 /**
@@ -250,8 +302,26 @@ fun ExploreScreen(
             onSearch = actions::onSearch,
             groups = state.groups,
             onGroup = { actions.onGroup(it) },
+            onRecheck = actions::onRecheckAllSources,
             onBack = onBack,
         )
+        // 校验进度 (与书源管理同一条 EventBus.CHECK_SOURCE / CHECK_SOURCE_DONE)。
+        // 事件驱动而非只看 Debug.checkState: isChecking 要等第一个源真正开跑才置位,
+        // 点完按钮到那之前得先有反馈; DONE 一到就把卡收掉
+        val checking = Debug.checkState.collectAsState().value.isChecking
+        var checkMsg by remember { mutableStateOf<String?>(null) }
+        LaunchedEffect(Unit) {
+            FlowBus.with(EventBus.CHECK_SOURCE).collect { event ->
+                (event as? String)?.let { checkMsg = it }
+            }
+        }
+        LaunchedEffect(Unit) {
+            FlowBus.with(EventBus.CHECK_SOURCE_DONE).collect { checkMsg = null }
+        }
+        val checkRunning = checking || checkMsg != null
+        // 批量模式: 点了分组菜单 (group:xxx) 就进入 —— 行首出复选框, 底部出批量操作栏,
+        // 与书源管理同一套 SelectActionBar, 免进书源管理即可对「失效」这类分组整批删/禁用
+        val batchMode = state.searchKey.startsWith("group:")
         Box(Modifier.fillMaxSize()) {
             val sources = state.sources
             val pinned = state.pinned
@@ -262,26 +332,56 @@ fun ExploreScreen(
                     modifier = Modifier.align(Alignment.Center),
                 )
             }
-            LazyColumn(
-                state = state.listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    start = DesignTokens.spacingMd,
-                    end = DesignTokens.spacingMd,
-                    bottom = navBarBottom
-                ),
-            ) {
-                if (pinned.isNotEmpty()) {
-                    item(key = "__pinned__", contentType = "pinned") {
-                        PinnedSection(pinned, actions)
+            Column(Modifier.fillMaxSize()) {
+                // 校验进度卡压在列表上方 (与书源管理同一张卡, 同一条 EventBus.CHECK_SOURCE)
+                if (checkRunning) {
+                    CheckSourceProgress(
+                        msg = checkMsg ?: "0/0",
+                        onCancel = actions::onCancelRecheck,
+                    )
+                }
+                LazyColumn(
+                    state = state.listState,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = DesignTokens.spacingMd,
+                        end = DesignTokens.spacingMd,
+                        bottom = navBarBottom
+                    ),
+                ) {
+                    if (pinned.isNotEmpty()) {
+                        item(key = "__pinned__", contentType = "pinned") {
+                            PinnedSection(pinned, actions)
+                        }
+                    }
+                    items(
+                        sources,
+                        key = { it.bookSourceUrl },
+                        contentType = { if (state.expandedUrl == it.bookSourceUrl) "expanded" else "collapsed" },
+                    ) { item ->
+                        ExploreSourceItem(state, actions, item, expanded = state.expandedUrl == item.bookSourceUrl)
                     }
                 }
-                items(
-                    sources,
-                    key = { it.bookSourceUrl },
-                    contentType = { if (state.expandedUrl == it.bookSourceUrl) "expanded" else "collapsed" },
-                ) { item ->
-                    ExploreSourceItem(state, actions, item, expanded = state.expandedUrl == item.bookSourceUrl)
+                // 批量操作栏 (对照书源管理底部 SelectActionBar): 全选/反选/删除 + 溢出的启用/禁用。
+                // 放在 LazyColumn 之后 = 视觉压在列表下方; Column 里非 weight 子项先测量,
+                // 列表的 weight(1f) 吃剩余高度, 栏不会把列表挤没
+                if (batchMode) {
+                    SelectActionBar(
+                        selectCount = state.selected.size,
+                        allCount = sources.size,
+                        onSelectAll = actions::onSelectAll,
+                        onRevertSelection = actions::onRevertSelection,
+                        mainActionText = stringResource(Res.string.delete),
+                        onMainAction = actions::onDeleteSelection,
+                        actions = listOf(
+                            SelectAction(stringResource(Res.string.enable_selection)) {
+                                actions.onEnableSelection(true)
+                            },
+                            SelectAction(stringResource(Res.string.disable_selection)) {
+                                actions.onEnableSelection(false)
+                            },
+                        ),
+                    )
                 }
             }
             // ===== 展开并行预滚 =====
@@ -433,6 +533,10 @@ private fun ExploreSourceItem(
     var shown by remember(url) { mutableStateOf(current) }
     LaunchedEffect(current) { if (current != null) shown = current }
     val loading = state.loadingUrl == url
+    // 批量模式 (点过分组菜单才进): 行首出复选框、点行改勾选, 展开改由右侧箭头单独承担 ——
+    // 否则「点一下想全选」和「点一下想展开分类」在同一次点击上打架
+    val batchMode = state.searchKey.startsWith("group:")
+    val selected = url in state.selected
     // 箭头 right→down 用旋转 90° 过渡 (原版直接换图, Compose 补动画)
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
@@ -459,12 +563,22 @@ private fun ExploreSourceItem(
                     .clip(DesignTokens.shapeDefault)
                     .background(transparent10())
                     .combinedClickable(
-                        onClick = { actions.onToggleExpand(item) },
+                        onClick = {
+                            if (batchMode) actions.onToggleSelect(item, !selected)
+                            else actions.onToggleExpand(item)
+                        },
                         onLongClick = { showMenu = true },
                     )
                     .padding(DesignTokens.spacingDefault),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (batchMode) {
+                    AppCheckbox(
+                        checked = selected,
+                        onCheckedChange = { actions.onToggleSelect(item, it) },
+                        modifier = Modifier.padding(end = DesignTokens.spacingXs),
+                    )
+                }
                 Text(
                     text = item.bookSourceName,
                     color = colors.primaryText,
@@ -481,21 +595,60 @@ private fun ExploreSourceItem(
                         modifier = Modifier.padding(end = DesignTokens.spacingXs).size(20.dp),
                     )
                 }
+                // 行内三点菜单: 免进书源管理即可 编辑/禁用/删除。
+                // 子按钮自身消费点击, 不冒泡到外层 combinedClickable 的展开/长按菜单
+                Box {
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(
+                            painter = painterResource(Res.drawable.ic_more_vert),
+                            contentDescription = stringResource(Res.string.more_menu),
+                            tint = colors.primaryText,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    // 检测状态点 (对照 BookSourceItem 的 iv_status): 绿=上次校验通过 红=校验失效。
+                    // 判据是持久化的"失效"分组 (CheckSourceShared.checkSource 失败时无条件打上,
+                    // 成功路径在 doCheckSource 开头清掉), 所以重启后红绿不丢 ——
+                    // 但只有点过顶栏「重新检测全部」跑过一轮才有意义, 没跑过一律绿。
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = DesignTokens.spacingXs, top = DesignTokens.spacingXs)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (item.isCheckFailed()) Color(0xFFE53935) else Color(0xFF43A047)),
+                    )
+                    // 菜单锚点挂本按钮 (对齐 BookSourceItemMenu 挂在三点按钮 Box 上的行为),
+                    // 长按行与点三点都开同一个菜单
+                    ExploreItemMenu(actions, item, showMenu) { showMenu = false }
+                }
                 // 原 iv_status: 20dp、tint secondaryText
-                Icon(
-                    painter = painterResource(Res.drawable.ic_arrow_right),
-                    contentDescription = null,
-                    tint = colors.secondaryText,
-                    // 收起态旋转恒 0, 不挂 rotate 省掉一层 graphicsLayer (整屏几十项)
-                    modifier = if (arrowRotation == 0f) {
-                        Modifier.size(20.dp)
+                // 批量模式下点行已改成勾选, 展开分类只剩这枚箭头能点 —— 给它独立点击面
+                Box(
+                    modifier = if (batchMode) {
+                        Modifier.clickable { actions.onToggleExpand(item) }
                     } else {
-                        Modifier.size(20.dp).rotate(arrowRotation)
+                        Modifier
                     },
-                )
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(Res.drawable.ic_arrow_right),
+                        contentDescription = if (batchMode) {
+                            stringResource(Res.string.expand)
+                        } else {
+                            null
+                        },
+                        tint = colors.secondaryText,
+                        // 收起态旋转恒 0, 不挂 rotate 省掉一层 graphicsLayer (整屏几十项)
+                        modifier = if (arrowRotation == 0f) {
+                            Modifier.size(20.dp)
+                        } else {
+                            Modifier.size(20.dp).rotate(arrowRotation)
+                        },
+                    )
+                }
             }
-            // 锚点对齐 llTitle 左上角 (复刻原 PopupMenu(view=llTitle) 行为)
-            ExploreItemMenu(actions, item, showMenu) { showMenu = false }
         }
         // 分类区外框: 恒定 paddingTop=4dp (对照原 FrameLayout - GridLayout 收起仅 gone,
         // 外框始终占 4dp)。收起态相邻项间距 = 本项尾 4dp + 下项根 paddingTop 4dp = 8dp
@@ -603,6 +756,15 @@ private fun ExploreItemMenu(
         ) {
             Text(stringResource(Res.string.edit), color = colors.primaryText)
         }
+        // 启用/禁用: 与书源管理开关同一条 DB 写入, 行首状态点会跟着变色
+        DropdownMenuItem(
+            onClick = { onDismiss(); actions.onToggleEnable(item) },
+        ) {
+            Text(
+                stringResource(if (item.enabled) Res.string.disable else Res.string.enable),
+                color = colors.primaryText,
+            )
+        }
         DropdownMenuItem(
             onClick = { onDismiss(); actions.onToTop(item) },
         ) {
@@ -633,13 +795,18 @@ private fun ExploreItemMenu(
     }
 }
 
-/** 发现顶栏: 搜索框占标题区 + 右侧分组溢出菜单; tab 页无返回箭头, onBack 非空时左侧加返回箭头。 */
+/**
+ * 发现顶栏: 搜索框占标题区 + 右侧「重新检测全部」+ 分组溢出菜单;
+ * tab 页无返回箭头, onBack 非空时左侧加返回箭头。
+ */
 @Composable
 private fun ExploreTitleBar(
     searchKey: String,
     onSearch: (String) -> Unit,
     groups: List<String>,
     onGroup: (String) -> Unit,
+    /** 重新检测全部书源 (行首状态点红/绿的数据来源) */
+    onRecheck: () -> Unit,
     onBack: (() -> Unit)? = null,
 ) {
     val colors = AppTheme.colors
@@ -666,6 +833,14 @@ private fun ExploreTitleBar(
                 hint = stringResource(Res.string.search_book_source),
                 modifier = Modifier.weight(1f),
             )
+            // 重新检测全部: 书源管理里要点"校验所选"还得先全选, 这里一键把全部源跑一遍
+            IconButton(onClick = onRecheck) {
+                Icon(
+                    painter = painterResource(Res.drawable.ic_network_check),
+                    contentDescription = stringResource(Res.string.recheck_all_sources),
+                    tint = colors.primaryText,
+                )
+            }
             GroupMenu(groups, onGroup)
         }
         if (eInk) {

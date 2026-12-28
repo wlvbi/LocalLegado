@@ -6,8 +6,10 @@ import io.legado.app.constant.AppPattern.JS_PATTERN
 import io.legado.app.data.entities.BaseSource
 import io.legado.app.data.entities.BookChapterLike
 import io.legado.app.data.entities.BookLike
+import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.JsExtensionsCommon
 import io.legado.app.help.coroutine.printStackTraceOnDebug
+import io.legado.app.help.http.BackstageWebViewProviders
 import io.legado.app.help.source.SourceCacheProviders
 import io.legado.app.help.source.SourceDebugLoggers
 import io.legado.app.help.source.SourceNetworkProviders
@@ -30,7 +32,9 @@ import io.legado.app.utils.isDataUrl
 import io.legado.app.utils.isJson
 import io.legado.app.utils.splitNotBlank
 import io.legado.app.utils.stackTraceStr
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -236,12 +240,14 @@ open class AnalyzeRuleCore(
                     sourceRule.makeUpRule(result)
                     result ?: continue
                     val rule = sourceRule.rule
-                    if (rule.isNotEmpty()) {
+                    // @web: 允许空脚本 (退化成取页面片段), 不能按 rule 是否为空跳过
+                    if (rule.isNotEmpty() || sourceRule.mode == Mode.Web) {
                         result = when (sourceRule.mode) {
                             Mode.Js -> evalJS(rule, result)
                             Mode.Json -> getAnalyzeByJSonPath(result).getStringList(rule)
                             Mode.XPath -> getAnalyzeByXPath(result).getStringList(rule)
                             Mode.Default -> getAnalyzeByJSoup(result).getStringList(rule)
+                            Mode.Web -> evalWeb(rule, sourceRule.webType)
                             else -> rule
                         }
                     }
@@ -320,8 +326,17 @@ open class AnalyzeRuleCore(
             // JS 返回的对象在 Kotlin 侧是 NativeObject (对齐 rhino NativeObject)
             // JsonPath 返回的普通 Map 走 else 分支, 执行后续 JS/JsonPath 等
             // 否则 `$.postTime<js>格式化</js>` 这类规则只取到原始时间戳,JS 被跳过。
+            //
+            // 但 $. / $[ 规则必须放行到下面的 Mode.Json 分支: NativeObject 本身是
+            // LinkedHashMap, AnalyzeByJSonPath.parse 的 `is Map<*, *>` 分支能直接吃下它;
+            // 而这里按字面量拿 "$.name" 当 key 去查永远查不到 (对象的真实键是 name)。
+            // 后果是「@js 列表产出对象数组 + $.字段 取值」这条标准写法全取到空 ——
+            // 日志表现为 列表大小:36 / 获取书名后全空 / ◇书籍总数:0, 界面上就是"空"。
             val jsObj = JsEngines.asJsObject(result)
-            if (jsObj != null) {
+            // @web: 整段结果由 WebView 重新产出, content 不参与, 也不能按键值直取
+            if (jsObj != null && ruleList.first().mode != Mode.Json &&
+                ruleList.first().mode != Mode.Web
+            ) {
                 val sourceRule = ruleList.first()
                 putRule(sourceRule.putMap)
                 sourceRule.makeUpRule(jsObj)
@@ -332,7 +347,7 @@ open class AnalyzeRuleCore(
                     // 键值直接访问
                     jsObj[sourceRule.rule]?.toString()
                 }?.let {
-                    replaceRegex(it, sourceRule)
+                    replaceRegex(jsToString(it), sourceRule)
                 }
             } else {
                 for (sourceRule in ruleList) {
@@ -351,17 +366,19 @@ open class AnalyzeRuleCore(
                                 getAnalyzeByJSoup(result).getString(rule)
                             }
 
+                            Mode.Web -> evalWeb(rule, sourceRule.webType)
+
                             else -> rule
                         }
                     }
                     if (result != null && sourceRule.replaceRegex.isNotEmpty()) {
-                        result = replaceRegex(result.toString(), sourceRule)
+                        result = replaceRegex(jsToString(result), sourceRule)
                     }
                 }
             }
         }
         if (result == null) result = ""
-        val resultStr = result.toString()
+        val resultStr = jsToString(result)
         val str = if (unescape && resultStr.indexOf('&') > -1) {
             EscapeUtils.unescapeHtml(resultStr)
         } else {
@@ -379,6 +396,23 @@ open class AnalyzeRuleCore(
             }
         }
         return str
+    }
+
+    /**
+     * 把求值结果转成字符串, 语义对齐 JS 的 ToString / `Array.prototype.toString`。
+     *
+     * 原版 legado 跑 Rhino: JS 数组是 `NativeArray`, `toString()` 得到 `a,b` (元素逐个
+     * ToString, `null`/`undefined` 变空串)。本引擎的 QuickJS 把 JS 数组映射成 Kotlin `List`,
+     * 而 `List.toString()` 是 `[a, b]` —— 书源里大量 `<js>...out=[url];out;</js>` 这种
+     * "返回单元素数组" 的写法 (典型: 正文下一页链接) 会产出 `[https://...]`,
+     * 拿去请求直接 `Invalid URL host: "xxx["`, 界面表现为「获取正文失败」。
+     *
+     * 只改 List 分支; Map/NativeObject 保持原 `toString()` 行为, 不动既有规则。
+     */
+    private fun jsToString(value: Any?): String = when (value) {
+        null -> ""
+        is List<*> -> value.joinToString(",") { jsToString(it) }
+        else -> value.toString()
     }
 
     /**
@@ -405,6 +439,7 @@ open class AnalyzeRuleCore(
                     Mode.Js -> evalJS(rule, result)
                     Mode.Json -> getAnalyzeByJSonPath(result).getObject(rule)
                     Mode.XPath -> getAnalyzeByXPath(result).getElements(rule)
+                    Mode.Web -> evalWeb(rule, sourceRule.webType)
                     else -> getAnalyzeByJSoup(result).getElements(rule)
                 }
                 if (sourceRule.replaceRegex.isNotEmpty()) {
@@ -438,12 +473,16 @@ open class AnalyzeRuleCore(
                     Mode.Js -> evalJS(rule, result)
                     Mode.Json -> getAnalyzeByJSonPath(result).getList(rule)
                     Mode.XPath -> getAnalyzeByXPath(result).getElements(rule)
+                    Mode.Web -> evalWeb(rule, sourceRule.webType)
                     else -> getAnalyzeByJSoup(result).getElements(rule)
                 }
             }
         }
         result?.let {
-            return it as List<Any>
+            // @web: 段产出的是字符串; 单值规则 (Js/Web) 落到这里时退化成单元素列表,
+            // 而不是按 List 硬转抛 ClassCastException
+            if (it is List<*>) return it as List<Any>
+            return arrayListOf(it)
         }
         return ArrayList()
     }
@@ -622,6 +661,8 @@ open class AnalyzeRuleCore(
         internal var mode: Mode = Mode.Default
     ) {
         internal var rule: String
+        /** @web:<type>@@<js> 的 <type> 取值口径, 仅 Mode.Web 有意义 */
+        internal var webType: String = ""
         internal var replaceRegex = ""
         internal var replacement = ""
         internal var replaceFirst = false
@@ -635,6 +676,24 @@ open class AnalyzeRuleCore(
         init {
             rule = when {
                 mode == Mode.Js || mode == Mode.Regex -> ruleStr
+
+                // @web:<type>@@<js>: 在 WebView 里打开 baseUrl(章节地址), 页面加载完注入 <js>,
+                // 以其返回值作为本段结果; 无 @@ 时只取 type 对应的页面片段 (html=outerHTML,
+                // text=innerText)。原 app 端靠真实浏览器上下文提供 document/location/XMLHttpRequest,
+                // 书源的混淆正文脚本都建立在这三样之上 —— 放进 QuickJS 里必然取不到东西。
+                ruleStr.startsWith("@web:", true) -> {
+                    mode = Mode.Web
+                    val rest = ruleStr.substring(5)
+                    val sep = rest.indexOf("@@")
+                    if (sep >= 0) {
+                        webType = rest.substring(0, sep).trim()
+                        rest.substring(sep + 2).trim()
+                    } else {
+                        webType = rest.trim()
+                        ""
+                    }
+                }
+
                 ruleStr.startsWith("@CSS:", true) -> {
                     mode = Mode.Default
                     ruleStr
@@ -678,7 +737,7 @@ open class AnalyzeRuleCore(
             if (evalMatches.isNotEmpty()) {
                 val firstMatch = evalMatches.first()
                 tmp = rule.substring(start, firstMatch.range.first)
-                if (mode != Mode.Js && mode != Mode.Regex &&
+                if (mode != Mode.Js && mode != Mode.Regex && mode != Mode.Web &&
                     (firstMatch.range.first == 0 || !tmp.contains("##"))
                 ) {
                     mode = Mode.Regex
@@ -723,7 +782,9 @@ open class AnalyzeRuleCore(
             // Pattern.matcher → Regex.findAll: 先收集所有匹配, 替代 while(find)+do-while(find) 语义
             val regexMatches = regexPattern.findAll(ruleStrArray[0]).toList()
             if (regexMatches.isNotEmpty()) {
-                if (mode != Mode.Js && mode != Mode.Regex) {
+                // Mode.Web 同 Mode.Js: 书源正文脚本里出现 $1 这类字样只是巧合, 不能因此把
+                // 规则降级成正则模式 (降级后 @web: 就再也走不到 WebView 分支了)
+                if (mode != Mode.Js && mode != Mode.Regex && mode != Mode.Web) {
                     mode = Mode.Regex
                 }
                 for (match in regexMatches) {
@@ -822,7 +883,10 @@ open class AnalyzeRuleCore(
     }
 
     enum class Mode {
-        XPath, Json, Default, Js, Regex
+        XPath, Json, Default, Js, Regex,
+
+        /** @web:<type>@@<js>: 交给后台 WebView 打开 baseUrl 再注入脚本, 见 SourceRule.init */
+        Web,
     }
 
     /**
@@ -898,6 +962,57 @@ open class AnalyzeRuleCore(
         } catch (e: Exception) {
             throw RuntimeException("JS执行出错\n${e.message}", e)
         }
+    }
+
+    /**
+     * @web:段求值: 用后台 WebView 打开 baseUrl(章节地址), 页面加载完注入 [rule] 的脚本,
+     * 取其返回值作为本段结果; [rule] 为空时按 [webType] 取页面片段 (html/text)。
+     *
+     * getString/getElements 是同步 API, 而 BackstageWebViewHandle.getStrResponse 是挂起的,
+     * 这里用 runBlocking 桥接 —— 书源解析本来就跑在 IO worker 上, 阻塞的是 worker 不是主线程;
+     * 引擎在自己的消息泵线程上跑 (见 DesktopWebViewEngineBase), 不会与本调用互相等死。
+     */
+    private fun evalWeb(rule: String, webType: String): String {
+        val url = baseUrl
+        if (url.isNullOrBlank()) {
+            throw NoStackTraceException("@web: 规则缺少 baseUrl(章节地址), 无法打开页面")
+        }
+        // 空脚本交给引擎走默认 document.documentElement.outerHTML
+        val js: String? = when {
+            rule.isNotEmpty() -> rule
+            webType.equals("text", true) -> "document.body.innerText"
+            else -> null
+        }
+        val body = try {
+            runBlocking {
+                BackstageWebViewProviders.get()
+                    .create(
+                        url = url,
+                        tag = source?.getKey(),
+                        headerMap = source?.getHeaderMap(),
+                        javaScript = js,
+                    )
+                    .getStrResponse()
+                    .body
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: NoStackTraceException) {
+            // js执行超时 之类的既有错误原样上抛, 不再包一层"打开页面失败"
+            throw e
+        } catch (e: UnsupportedOperationException) {
+            throw NoStackTraceException(
+                "该书源用了 @web: 规则, 需要 WebView 运行时 (${e.message ?: "不可用"})"
+            )
+        } catch (e: IllegalStateException) {
+            throw NoStackTraceException("@web: 后台 WebView 未注册 (${e.message})")
+        } catch (e: Exception) {
+            throw NoStackTraceException("@web: 打开页面失败 (${e.message})")
+        }
+        if (body.isNullOrEmpty()) {
+            throw NoStackTraceException("@web: 页面脚本没有返回内容")
+        }
+        return body
     }
 
     override fun getSource(): BaseSource? {

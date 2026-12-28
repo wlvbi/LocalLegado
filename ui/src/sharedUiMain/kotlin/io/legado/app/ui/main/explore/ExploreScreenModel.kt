@@ -86,9 +86,15 @@ class ExploreScreenModel : ScreenModel {
             is ExploreUiEvent.RefreshSource -> refreshSource(event.item)
             is ExploreUiEvent.ToTop -> viewModelShared.topSource(event.item)
             is ExploreUiEvent.DeleteSource -> viewModelShared.deleteSource(event.item)
+            is ExploreUiEvent.ToggleEnable -> viewModelShared.toggleEnable(event.item)
             is ExploreUiEvent.RemovePinned -> removePinned(event.item)
             is ExploreUiEvent.RunKindJs -> runKindJs(event.source, event.js)
             is ExploreUiEvent.OnBookSourceSaved -> onBookSourceSaved(event.source)
+            is ExploreUiEvent.ToggleSelect -> toggleSelect(event.item, event.selected)
+            is ExploreUiEvent.SelectAll -> selectAll(event.all)
+            is ExploreUiEvent.RevertSelection -> revertSelection()
+            is ExploreUiEvent.DeleteSelection -> deleteSelection()
+            is ExploreUiEvent.EnableSelection -> enableSelection(event.enabled)
         }
     }
 
@@ -121,7 +127,14 @@ class ExploreScreenModel : ScreenModel {
             flow.catch { AppLog.put("发现界面更新数据出错", it) }
                 .flowOn(IoDispatcher)
                 .throttleLatest(500)
-                .collect { sources -> _state.update { it.copy(sources = sources) } }
+                .collect { sources ->
+                    _state.update { st ->
+                        // 剪掉已不在当前列表里的选中项 (源被删/换筛选后残留), 否则批量栏计数虚高
+                        val visible = sources.mapTo(mutableSetOf()) { it.bookSourceUrl }
+                        val pruned = st.selected.intersect(visible)
+                        st.copy(sources = sources, selected = if (pruned == st.selected) st.selected else pruned)
+                    }
+                }
         }
     }
 
@@ -143,14 +156,54 @@ class ExploreScreenModel : ScreenModel {
 
     /** 搜索过滤: 空=全部发现、group: 前缀=按分组、其余=关键词 */
     private fun setSearch(query: String) {
-        _state.update { it.copy(searchKey = query) }
+        // 换筛选条件即退出批量: 旧选中项可能已不在新结果里, 留着会让计数与实际可操作集对不上
+        _state.update { it.copy(searchKey = query, selected = emptySet()) }
         collectSources()
     }
 
     /** 点击分组菜单项 (包 "group:" 前缀) */
     private fun setGroup(group: String) {
-        _state.update { it.copy(searchKey = "group:$group") }
+        _state.update { it.copy(searchKey = "group:$group", selected = emptySet()) }
         collectSources()
+    }
+
+    // ===== 批量选择 =====
+
+    private fun toggleSelect(item: BookSourcePart, selected: Boolean) {
+        _state.update { st ->
+            st.copy(
+                selected = if (selected) st.selected + item.bookSourceUrl
+                else st.selected - item.bookSourceUrl,
+            )
+        }
+    }
+
+    /** 全选/清空选中, 作用域恒为当前筛选出的 sources (不是库里全部) */
+    private fun selectAll(all: Boolean) {
+        _state.update { st ->
+            st.copy(selected = if (all) st.sources.mapTo(mutableSetOf()) { it.bookSourceUrl } else emptySet())
+        }
+    }
+
+    private fun revertSelection() {
+        _state.update { st ->
+            val visible = st.sources.mapTo(mutableSetOf()) { it.bookSourceUrl }
+            st.copy(selected = visible - st.selected)
+        }
+    }
+
+    /** 批量删除: 只删当前筛选结果里被勾中的项, 删完立刻清空选中态 (列表随 DB flow 自动收窄) */
+    private fun deleteSelection() {
+        val st = _state.value
+        val targets = st.sources.filter { it.bookSourceUrl in st.selected }
+        _state.update { it.copy(selected = emptySet()) }
+        viewModelShared.deleteSources(targets)
+    }
+
+    private fun enableSelection(enabled: Boolean) {
+        val st = _state.value
+        val targets = st.sources.filter { it.bookSourceUrl in st.selected }
+        viewModelShared.enableSources(targets, enabled)
     }
 
     // ===== 展开 / 分类加载 =====
@@ -316,6 +369,15 @@ data class ExploreScreenState(
     val expandedKinds: List<ExploreKind> = emptyList(),
     /** 正在异步加载 kinds 的行 url (单槽不变式: 同一时刻至多一行在加载; null=无) */
     val loadingUrl: String? = null,
+    /**
+     * 批量选中态 (分组筛选下的批量删除/启停用)。
+     *
+     * 只存 url 不存对象: sources 流每次刷新都换新实体, 存实体会跟当前列表对不上。
+     * 换筛选条件时清空 (见 setSearch/setGroup), sources 刷新时剪掉已不在列表里的项
+     * (见 collectSources), 保证 [io.legado.app.ui.compose.component.SelectActionBar]
+     * 的 已选/总数 计数恒等于当前可见列表。
+     */
+    val selected: Set<String> = emptySet(),
 )
 
 /** ExploreScreenModel 可下沉处理的 UI 事件 (平台相关回调仍走 ExploreUiActions) */
@@ -338,6 +400,9 @@ sealed interface ExploreUiEvent {
     /** 删除源 (ExploreViewModelShared.deleteSource) */
     data class DeleteSource(val item: BookSourcePart) : ExploreUiEvent
 
+    /** 启用/禁用源 (ExploreViewModelShared.toggleEnable), 发现行内菜单免进书源管理 */
+    data class ToggleEnable(val item: BookSourcePart) : ExploreUiEvent
+
     /** 移除收藏 (PinnedExploreHelp.removePinnedExplore) */
     data class RemovePinned(val item: PinnedExplore) : ExploreUiEvent
 
@@ -346,4 +411,21 @@ sealed interface ExploreUiEvent {
 
     /** 书源编辑保存回传最新实体: 展开中时直刷展开槽, 避免回库查询时序竞争 */
     data class OnBookSourceSaved(val source: BookSource) : ExploreUiEvent
+
+    // ===== 批量选择 (分组筛选下进入批量模式) =====
+
+    /** 勾选/取消勾选单条 (batchMode 下点行或点行首复选框) */
+    data class ToggleSelect(val item: BookSourcePart, val selected: Boolean) : ExploreUiEvent
+
+    /** 全选 / 取消全选 (作用域 = 当前筛选出的 sources) */
+    data class SelectAll(val all: Boolean) : ExploreUiEvent
+
+    /** 反选 (当前筛选结果 - 已选) */
+    data object RevertSelection : ExploreUiEvent
+
+    /** 批量删除已选 (宿主先弹确认框, 确认后 dispatch) */
+    data object DeleteSelection : ExploreUiEvent
+
+    /** 批量启用/禁用已选 (与书源管理批量栏同一条 SQL) */
+    data class EnableSelection(val enabled: Boolean) : ExploreUiEvent
 }
