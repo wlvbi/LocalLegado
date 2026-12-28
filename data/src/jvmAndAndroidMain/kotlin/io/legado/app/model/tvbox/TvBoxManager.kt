@@ -216,6 +216,20 @@ object TvBoxManager {
         }
         val json = com.github.catvod.net.OkHttp.string(url)
         check(json.isNotBlank()) { "TVBox 配置拉取为空: $url" }
+        // 配置地址被跳转/换成网页时, org.json 只会吐 "A JSONObject text must begin with '{'",
+        // 对用户毫无信息量 (实测某配置域名被 301 到百度, 界面上只看到一行 JSONException)。
+        // 这里先挡一道: 首字符不是 { 就直接说清"拿到的是什么" —— 跳转页正文就是
+        // <a href='...'>, 一眼能看出地址漂到哪去了。末尾的 (url) 由 describeFailure 统一补。
+        val head = json.trimStart().firstOrNull() ?: '?'
+        if (head != '{') {
+            val snippet = json.trim().replace(Regex("\\s+"), " ").take(120)
+            val kind = when (head) {
+                '<' -> "是一段网页, 地址可能已失效或被重定向"
+                '[' -> "是 JSON 数组, 本引擎只认 { 开头的对象格式"
+                else -> "不是合法的 TVBox JSON"
+            }
+            error("配置地址返回的不是 TVBox JSON: 首字符 '$head', $kind；正文开头: $snippet")
+        }
         startProxy()
         val parsed = TvBoxConfig.parse(json, url)
         check(parsed.sites.isNotEmpty()) { "TVBox 配置未解析出站点: $url" }

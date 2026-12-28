@@ -93,6 +93,14 @@ fun KotlinDependencyHandler.sharedJvmAndroidDeps() {
     implementation(sharedLibs.findLibrary("hutool-crypto").get())
     // TVBox catvod 壳类 (bean/utils) 的 Gson 反序列化; 版本与 app 模块声明一致
     implementation(sharedLibs.findLibrary("gson").get())
+    // TVBox spider jar 的 dex 里引用 org.slf4j (ILoggerFactory + 1.x 的 StaticLoggerBinder),
+    // 宿主原本没有这个 API: 桌面 DexJarConverter 把 classes.dex 转回 jar 后由
+    // URLClassLoader 加载, 父链上找不到 → 独播等站点 homeContent 直接
+    // NoClassDefFoundError: org/slf4j/ILoggerFactory。扫描该 dex 的全部外部类型引用,
+    // 除 catvod 自身与 android.* 桩外只缺这一个库; spider 不需要真日志, 一并补 NOP 实现,
+    // 免得缺 binding 时每次启动往 stderr 刷一行警告。
+    implementation("org.slf4j:slf4j-api:1.7.36")
+    implementation("org.slf4j:slf4j-nop:1.7.36")
     compileOnly("androidx.annotation:annotation:1.9.1")
     api(sharedLibs.findLibrary("guava").get())
     api(project(":modules:quickjs"))

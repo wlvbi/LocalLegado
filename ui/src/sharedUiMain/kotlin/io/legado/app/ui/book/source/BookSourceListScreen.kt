@@ -81,6 +81,7 @@ import legado.ui.generated.resources.ic_edit
 import legado.ui.generated.resources.ic_groups
 import legado.ui.generated.resources.ic_more_vert
 import legado.ui.generated.resources.ic_network_check
+import legado.ui.generated.resources.ic_search
 import legado.ui.generated.resources.ic_sort
 import legado.ui.generated.resources.import_local
 import legado.ui.generated.resources.import_on_line
@@ -545,6 +546,20 @@ private fun ReorderableCollectionItemScope.BookSourceItem(
                     tint = colors.primaryText,
                 )
             }
+            // 启用发现状态: 原本是行尾 8dp 绿/红点, 但"点"这个形状已让给下方的检测结果
+            // (发现页同款红绿点), 故改成小搜索图标 —— 绿=启用发现开 / 红=关, 无发现地址不显示
+            if (item.hasExploreUrl) {
+                Icon(
+                    painter = painterResource(Res.drawable.ic_search),
+                    // strEnableExplore/strDisableExplore 已是 stringResource 解析好的文案, 不再包一层
+                    contentDescription = if (item.enabledExplore) strEnableExplore else strDisableExplore,
+                    tint = if (item.enabledExplore) Color(0xFF43A047) else Color(0xFFE53935),
+                    // padding 在 size 之前: 先让出右侧间距再定图标边长, 反了会把图标压成 8dp
+                    modifier = Modifier
+                        .padding(end = DesignTokens.spacingXs)
+                        .size(16.dp),
+                )
+            }
             Box {
                 IconButton(onClick = { showMenu = true }) {
                     Icon(
@@ -554,17 +569,16 @@ private fun ReorderableCollectionItemScope.BookSourceItem(
                         modifier = Modifier.size(24.dp),
                     )
                 }
-                // 发现入口开关状态点: 绿=启用/红=禁用, 无发现地址不显示 (对照 iv_explore 约束 iv_menu_more 右上角)
-                if (item.hasExploreUrl) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(end = DesignTokens.spacingXs)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (item.enabledExplore) Color(0xFF43A047) else Color(0xFFE53935)),
-                    )
-                }
+                // 检测状态点: 与发现页行首同一个判据 BookSourcePart.isCheckFailed
+                // (CheckSourceShared 失败时无条件打"失效"组、成功路径清掉, 重启不丢)
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(end = DesignTokens.spacingXs)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(if (item.isCheckFailed()) Color(0xFFE53935) else Color(0xFF43A047)),
+                )
                 BookSourceItemMenu(
                     sort = sort,
                     item = item,
