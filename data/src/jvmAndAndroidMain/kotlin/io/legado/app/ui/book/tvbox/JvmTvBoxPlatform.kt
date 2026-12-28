@@ -107,7 +107,9 @@ class JvmTvBoxPlatform : TvBoxService {
     override suspend fun importConfig(url: String): Result<Unit> = withContext(IoDispatcher) {
         importLock.withLock {
             ensureSourcesLoaded()
-            val trimmed = url.trim()
+            // 用户常直接粘贴不带协议头的地址 (raw.githubusercontent.com/...), 直接判"需为 http(s)
+            // 链接"太生硬 —— 看着像域名的补上 https:// 再验, 真不像的仍走原校验给出明确提示。
+            val trimmed = normalizeConfigUrl(url.trim())
             loading = true
             emitState()
             val result = runCatching {
@@ -126,6 +128,23 @@ class JvmTvBoxPlatform : TvBoxService {
             if (result.isSuccess) probeJars()
             result
         }
+    }
+
+    /**
+     * 补全用户漏写的协议头。
+     * 只在"像域名"时才补: 主机部分含 `.` 且无空白/非法字符, 否则原样返回交给 scheme 校验,
+     * 免得把 "abc" 这种明显不是地址的输入变成 `https://abc` 后抛个看不懂的 unknown host。
+     */
+    private fun normalizeConfigUrl(raw: String): String {
+        if (raw.isEmpty()) return raw
+        if (raw.startsWith("http") || raw.startsWith("file") || raw.contains("://")) return raw
+        // 协议相对地址 //host/x —— OkHttp 不认, 统一成 https:
+        if (raw.startsWith("//")) return "https:$raw"
+        if (raw.any { it.isWhitespace() }) return raw
+        val host = raw.substringBefore('/').substringBefore('?').substringBefore('#')
+        val looksLikeHost = host.contains('.') &&
+            host.all { it.isLetterOrDigit() || it == '.' || it == '-' }
+        return if (looksLikeHost) "https://$raw" else raw
     }
 
     override suspend fun refresh(): Result<Unit> {
