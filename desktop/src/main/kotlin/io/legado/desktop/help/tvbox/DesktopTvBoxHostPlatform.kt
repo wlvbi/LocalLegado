@@ -1,5 +1,6 @@
 package io.legado.desktop.help.tvbox
 
+import android.app.Application
 import android.content.Context
 import com.github.catvod.Runtime
 import com.github.catvod.crawler.Spider
@@ -16,7 +17,13 @@ import java.net.URLClassLoader
 /** Desktop 的 JVM Spider、Node、Python 运行时桥。 */
 object DesktopTvBoxHostPlatform : TvBoxPlatform {
 
-    override val appContext: Context = Context()
+    /**
+     * 必须是 [android.app.Application] 而非裸 [Context]: jar 生态的 `Init.init(Context)`
+     * 普遍内部强转 `(Application) context` (取全局实例/包名/SharedPreferences), 传裸 Context 会
+     * ClassCastException → jar 自定义初始化整体不生效 (日志只留一行, 站点随后以空列表等无关形态
+     * 爆发)。对齐 Android 侧 —— 那边 appContext 本来就是 Application。
+     */
+    override val appContext: Context = Application()
 
     override fun newJarClassLoader(jarFile: File): ClassLoader =
         URLClassLoader(arrayOf(DexJarConverter.jvmJarFor(jarFile).toURI().toURL()), CompatPacks.extensionClassLoader)
