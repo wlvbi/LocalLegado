@@ -35,6 +35,7 @@ import io.legado.app.ui.compose.component.AppAlertDialog
 import io.legado.app.ui.compose.component.SelectAction
 import io.legado.app.ui.compose.platform.AppBackHandler
 import io.legado.app.ui.root.AppNavigator
+import io.legado.app.ui.root.AppOverlay
 import io.legado.app.ui.root.AppRoute
 import io.legado.app.ui.root.PlatformCapabilityProviders
 import io.legado.app.ui.root.PlatformServiceProviders
@@ -316,6 +317,10 @@ fun BookSourceManageRoute(
                     PlatformCapabilityProviders.get().startCheckBookSource(urls)
                 }
             },
+            // 「校验设置」: 五个校验开关 + 超时 + 校验关键词。原本只挂在「校验书源」关键词对话框的
+            // 中性钮上, 而顶栏全检与批量「校验所选」两条路一个直接启动、一个才弹那个框 —— 结果就是
+            // 用户在本菜单里根本找不到它, 误以为没有这个功能。
+            onCheckConfig = { navigator.showOverlay(AppOverlay.Dialog("check_source_config")) },
             onAddBookSource = { PlatformCapabilityProviders.get().addBookSource() },
             onImportLocal = {
                 // 对照 ReplaceRuleRoute onImportLocal: 文件选择器 + ImportBookSourceViewModelShared

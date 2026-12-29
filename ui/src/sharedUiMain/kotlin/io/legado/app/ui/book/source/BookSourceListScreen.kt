@@ -64,6 +64,7 @@ import legado.ui.generated.resources.Res
 import legado.ui.generated.resources.add_book_source
 import legado.ui.generated.resources.book_source
 import legado.ui.generated.resources.cancel
+import legado.ui.generated.resources.check_source_config
 import legado.ui.generated.resources.debug
 import legado.ui.generated.resources.delete
 import legado.ui.generated.resources.disable_explore
@@ -312,6 +313,8 @@ data class BookSourceListCallbacks(
      * 批量校验本页已由 [onSelectActions] 的「校验所选」覆盖, 这里补的是不选中也一键全检。
      */
     val onCheckSource: () -> Unit = {},
+    /** 打开「校验设置」(五个校验开关 + 超时 + 校验关键词) */
+    val onCheckConfig: () -> Unit = {},
     val onAddBookSource: () -> Unit = {},
     val onImportLocal: () -> Unit = {},
     val onImportOnline: () -> Unit = {},
@@ -349,6 +352,7 @@ private fun BookSourceActions(state: BookSourceListState, callbacks: BookSourceL
     val strImportOnline = stringResource(Res.string.import_on_line)
     val strGroupSourcesByDomain = stringResource(Res.string.group_sources_by_domain)
     val strShowSourceIcon = stringResource(Res.string.show_source_icon)
+    val strCheckConfig = stringResource(Res.string.check_source_config)
     val strHelp = stringResource(Res.string.help)
 
     // 排序菜单 (降序开关 + 单选各排序方式 + 按域名分组开关)
@@ -417,6 +421,9 @@ private fun BookSourceActions(state: BookSourceListState, callbacks: BookSourceL
             text = strShowSourceIcon,
             checked = state.showSourceIcon,
         ) { dismiss(); callbacks.onToggleShowSourceIcon() }
+        // 校验设置: 顶栏「检测全部」直接启动、批量栏「校验所选」才弹关键词框, 两条路都不给
+        // 入口的话, 五个校验开关与超时就无处可改 (用户在本菜单里找不到它)
+        MenuItem(strCheckConfig) { dismiss(); callbacks.onCheckConfig() }
         MenuItem(strHelp) { dismiss(); callbacks.onHelp() }
     }
 }
