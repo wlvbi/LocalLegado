@@ -157,7 +157,7 @@ class BookSourceScreenModel(
         }
     }
 
-    // 每次数据发射都按当前排序口径全量重排: 分组开启时按域名排, 同域名必须连续, 否则同一域名会分成多段标题
+    // 每次数据发射都按当前排序口径全量重排: 分组开启时必须让同组连续, 否则同一组会分成多段标题
     private fun sortedSources(data: List<BookSourcePart>): List<BookSourcePart> {
         val cur = _state.value
         return if (cur.groupSourcesByDomain) {
@@ -165,6 +165,24 @@ class BookSourceScreenModel(
                 compareBy<BookSourcePart> { getSourceHost(it.bookSourceUrl) == "#" }
                     .thenBy { getSourceHost(it.bookSourceUrl) }
                     .thenByDescending { it.lastUpdateTime })
+        } else if (cur.groupSourcesByImport) {
+            // 按导入批次: 空批次 (该字段上线前导入的旧源) 恒排最后 —— 它就是"之前导入的那批",
+            // 新导入的 JSON 应该排在看得见的位置; 组内按 customOrder 保 JSON 里的原顺序
+            data.sortedWith(
+                compareBy<BookSourcePart> { it.importBatch.isBlank() }
+                    .thenBy { it.importBatch }
+                    .thenBy { it.customOrder }
+            )
+        } else if (cur.groupSourcesByBookGroup) {
+            // 按书源分组: 节的先后跟分组管理里的顺序一致 (cur.groups), 不在册的组排其后,
+            // 「未分组」恒最后; 节内按 customOrder 保手动/导入顺序
+            val order = cur.groups.withIndex().associate { (i, name) -> name to i }
+            data.sortedWith(
+                compareBy<BookSourcePart> { it.firstGroupName().isEmpty() }
+                    .thenBy { order[it.firstGroupName()] ?: Int.MAX_VALUE }
+                    .thenBy { it.firstGroupName() }
+                    .thenBy { it.customOrder }
+            )
         } else {
             val tmp = when (cur.sort) {
                 BookSourceSort.Weight -> data.sortedBy { it.weight }
@@ -206,11 +224,52 @@ class BookSourceScreenModel(
                 upBookSource(_state.value.searchKey)
             }
 
+            // 三种分组方式互斥: 标题都占整行, 同开会让分节交错错乱 → 开一个就关另外两个。
+            // 切模式同时清掉折叠态 —— 折叠键是各模式自己的标题文本, 留着会把新模式下
+            // 恰好同名的那列误藏起来
             BookSourceUiEvent.ToggleGroupByDomain -> {
+                val next = !_state.value.groupSourcesByDomain
                 _state.value = _state.value.copy(
-                    groupSourcesByDomain = !_state.value.groupSourcesByDomain
+                    groupSourcesByDomain = next,
+                    groupSourcesByImport = if (next) false else _state.value.groupSourcesByImport,
+                    groupSourcesByBookGroup =
+                        if (next) false else _state.value.groupSourcesByBookGroup,
+                    collapsedHeaders = emptySet(),
                 )
                 upBookSource(_state.value.searchKey)
+            }
+
+            BookSourceUiEvent.ToggleGroupByImport -> {
+                val next = !_state.value.groupSourcesByImport
+                _state.value = _state.value.copy(
+                    groupSourcesByImport = next,
+                    groupSourcesByDomain = if (next) false else _state.value.groupSourcesByDomain,
+                    groupSourcesByBookGroup =
+                        if (next) false else _state.value.groupSourcesByBookGroup,
+                    collapsedHeaders = emptySet(),
+                )
+                upBookSource(_state.value.searchKey)
+            }
+
+            BookSourceUiEvent.ToggleGroupByBookGroup -> {
+                val next = !_state.value.groupSourcesByBookGroup
+                _state.value = _state.value.copy(
+                    groupSourcesByBookGroup = next,
+                    groupSourcesByDomain = if (next) false else _state.value.groupSourcesByDomain,
+                    groupSourcesByImport = if (next) false else _state.value.groupSourcesByImport,
+                    collapsedHeaders = emptySet(),
+                )
+                upBookSource(_state.value.searchKey)
+            }
+
+            // 折叠只改渲染 (列表数据一行不动, 隐藏在骨架的 visibleAt 里做), 不用重查 DAO ——
+            // 重查会吃 throttleLatest 的 500ms, 点标题会明显发闷
+            is BookSourceUiEvent.ToggleCollapseHeader -> {
+                val cur = _state.value.collapsedHeaders
+                _state.value = _state.value.copy(
+                    collapsedHeaders =
+                        if (event.header in cur) cur - event.header else cur + event.header,
+                )
             }
 
             BookSourceUiEvent.ToggleShowSourceIcon -> {
@@ -406,6 +465,12 @@ sealed interface BookSourceUiEvent {
     data class SortChange(val sort: BookSourceSort) : BookSourceUiEvent
     object ToggleSortDesc : BookSourceUiEvent
     object ToggleGroupByDomain : BookSourceUiEvent
+    /** 按导入批次分组 (与按域名分组互斥, 事件里成对处理) */
+    object ToggleGroupByImport : BookSourceUiEvent
+    /** 按书源分组分节, 每节可折叠 (三种分组互斥) */
+    object ToggleGroupByBookGroup : BookSourceUiEvent
+    /** 点分组标题: 折叠/展开该节 (header = 标题文本) */
+    data class ToggleCollapseHeader(val header: String) : BookSourceUiEvent
     object ToggleShowSourceIcon : BookSourceUiEvent
     data class Toggle(val item: BookSourcePart, val checked: Boolean) : BookSourceUiEvent
     data class SelectAll(val all: Boolean) : BookSourceUiEvent

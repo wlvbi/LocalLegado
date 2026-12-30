@@ -35,6 +35,9 @@
     <string name="import_local">Import local</string>
     <string name="import_on_line">Import online</string>
     <string name="group_sources_by_domain">Group by domain</string>
+    <string name="group_sources_by_import">Group by import batch</string>
+    <string name="group_sources_by_book_group">Group by source group (collapsible)</string>
+    <string name="import_batch_untitled">Unlabeled import</string>
     <string name="show_source_icon">Show source icons</string>
     <string name="update_log">What\'s new</string>
     <string name="help">Help</string>

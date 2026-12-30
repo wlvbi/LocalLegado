@@ -255,6 +255,13 @@ fun BookSourceManageRoute(
             onSortChange = { screenModel.dispatch(BookSourceUiEvent.SortChange(it)) },
             onToggleSortDesc = { screenModel.dispatch(BookSourceUiEvent.ToggleSortDesc) },
             onToggleGroupByDomain = { screenModel.dispatch(BookSourceUiEvent.ToggleGroupByDomain) },
+            onToggleGroupByImport = { screenModel.dispatch(BookSourceUiEvent.ToggleGroupByImport) },
+            onToggleGroupByBookGroup = {
+                screenModel.dispatch(BookSourceUiEvent.ToggleGroupByBookGroup)
+            },
+            onToggleCollapseHeader = {
+                screenModel.dispatch(BookSourceUiEvent.ToggleCollapseHeader(it))
+            },
             onToggleShowSourceIcon = { screenModel.dispatch(BookSourceUiEvent.ToggleShowSourceIcon) },
             onToggle = { item, checked ->
                 screenModel.dispatch(BookSourceUiEvent.Toggle(item, checked))
@@ -332,6 +339,11 @@ fun BookSourceManageRoute(
                     val text = withContext(IoDispatcher) { BackupFileOps.readText(path) }
                     val vm = ImportBookSourceViewModelShared(scope)
                     importVm = vm
+                    // 批次标签用文件名: 同一份 JSON 再导一次仍是同一组, 比时间戳好认。
+                    // 取不到文件名 (怪路径) 就不设, 让 importSource 自己按内容推一个
+                    path.substringAfterLast('/').substringAfterLast('\\')
+                        .takeIf { it.isNotBlank() }
+                        ?.let { vm.importBatchLabel = it }
                     vm.importSource(text)
                 }
             },

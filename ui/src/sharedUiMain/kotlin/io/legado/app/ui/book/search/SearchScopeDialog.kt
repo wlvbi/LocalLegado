@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,6 +34,7 @@ import io.legado.app.ui.compose.component.AppRadioButton
 import io.legado.app.ui.compose.component.AppTextButton
 import io.legado.app.ui.compose.component.RadioChip
 import io.legado.app.ui.compose.component.rememberAppDialogSearchState
+import io.legado.app.ui.compose.platform.rememberPainter
 import io.legado.app.ui.compose.theme.AppTheme
 import io.legado.app.ui.compose.theme.AppTheme.DesignTokens
 import kotlinx.coroutines.flow.catch
@@ -43,6 +46,7 @@ import legado.ui.generated.resources.all_source
 import legado.ui.generated.resources.book_source
 import legado.ui.generated.resources.cancel
 import legado.ui.generated.resources.group
+import legado.ui.generated.resources.no_group
 import legado.ui.generated.resources.ok
 import legado.ui.generated.resources.screen
 import legado.ui.generated.resources.search_scope
@@ -71,6 +75,8 @@ fun SearchScopeDialog(
     var selectedSource by remember { mutableStateOf<BookSourcePart?>(null) }
     var dbGroups by remember { mutableStateOf<List<String>>(emptyList()) }
     var dbSources by remember { mutableStateOf<List<BookSourcePart>>(emptyList()) }
+    // 书源模式按书源分组折叠 (对齐书源管理的「按书源分组折叠」): 标题可点, 折叠只藏行、不藏标题
+    var collapsedHeaders by remember { mutableStateOf<Set<String>>(emptySet()) }
     // 搜索态与关键词由顶栏壳持有; 未搜索时的关键词为空, 建库查询走全量
     val searchState = rememberAppDialogSearchState()
     val screenText = searchState.query
@@ -107,6 +113,18 @@ fun SearchScopeDialog(
     }
     val visibleGroups = groups ?: dbGroups
     val visibleSources = if (sources == null) dbSources else injectedSources
+    val strNoGroup = stringResource(Res.string.no_group)
+    // 同组的源要连成一片才插得进组标题: 先按组名排序再 groupBy (groupBy 保持出现顺序)
+    val sourceGroups = remember(visibleSources, strNoGroup) {
+        visibleSources
+            .sortedWith(
+                compareBy<BookSourcePart> { it.firstGroupName().isEmpty() }
+                    .thenBy { it.firstGroupName() }
+                    .thenBy { it.bookSourceName },
+            )
+            .groupBy { it.firstGroupName().ifBlank { strNoGroup } }
+            .map { (name, list) -> name to list }
+    }
 
     AppPickDialog(
         onDismissRequest = onDismiss,
@@ -189,27 +207,66 @@ fun SearchScopeDialog(
                 }
             } else {
                 LazyColumn(Modifier.fillMaxWidth()) {
-                    items(visibleSources, key = { it.bookSourceUrl }) { source ->
-                        val selected =
-                            selectedSource?.bookSourceUrl == source.bookSourceUrl
-                        Row(
-                            Modifier
+                    sourceGroups.forEach { (groupName, groupSources) ->
+                        val collapsed = groupName in collapsedHeaders
+                        item(key = "header:$groupName", contentType = "header") {
+                            val headerMod = Modifier
                                 .fillMaxWidth()
-                                .selectable(
-                                    selected = selected,
-                                    role = Role.RadioButton,
-                                ) { selectedSource = source }
-                                .padding(horizontal = DesignTokens.spacingLg, vertical = DesignTokens.spacingDefault),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AppRadioButton(selected = selected, onClick = null)
-                            Text(
-                                text = source.bookSourceName,
-                                color = colors.primaryText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = DesignTokens.spacingDefault),
-                            )
+                                .padding(
+                                    horizontal = DesignTokens.spacingLg,
+                                    vertical = DesignTokens.spacingDefault,
+                                )
+                                .clickable {
+                                    collapsedHeaders = if (collapsed) {
+                                        collapsedHeaders - groupName
+                                    } else {
+                                        collapsedHeaders + groupName
+                                    }
+                                }
+                            Row(headerMod, verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    painter = rememberPainter(
+                                        if (collapsed) "ic_expand_more" else "ic_expand_less",
+                                    ),
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.padding(end = DesignTokens.spacingDefault),
+                                )
+                                Text(
+                                    text = groupName,
+                                    color = colors.accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        // 折叠只藏行、不藏标题: 标题没了这组就再也展不开
+                        if (collapsed) return@forEach
+                        items(groupSources, key = { it.bookSourceUrl }) { source ->
+                            val selected =
+                                selectedSource?.bookSourceUrl == source.bookSourceUrl
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.RadioButton,
+                                    ) { selectedSource = source }
+                                    .padding(
+                                        horizontal = DesignTokens.spacingLg,
+                                        vertical = DesignTokens.spacingDefault,
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AppRadioButton(selected = selected, onClick = null)
+                                Text(
+                                    text = source.bookSourceName,
+                                    color = colors.primaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(start = DesignTokens.spacingDefault),
+                                )
+                            }
                         }
                     }
                 }

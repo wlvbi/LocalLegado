@@ -3,6 +3,7 @@ package io.legado.app.ui.association
 import io.legado.app.constant.AppConst
 import io.legado.app.constant.AppLog
 import io.legado.app.constant.AppPattern
+import io.legado.app.constant.ThreadSafeDateFormat
 import io.legado.app.data.AppDbProviders
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
@@ -25,6 +26,7 @@ import io.legado.app.utils.isJsonArray
 import io.legado.app.utils.isJsonObject
 import io.legado.app.utils.parseToJsonElementLenient
 import io.legado.app.utils.splitNotBlank
+import io.legado.app.utils.systemCurrentTimeMillis
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
@@ -80,6 +82,7 @@ class ImportBookSourceViewModelShared(
         val keepName: Boolean,
         val keepGroup: Boolean,
         val keepEnable: Boolean,
+        val importBatch: String?,
     )
 
     private var frozenSubmit: FrozenSubmit? = null
@@ -96,6 +99,7 @@ class ImportBookSourceViewModelShared(
             keepName = config.importKeepName,
             keepGroup = config.importKeepGroup,
             keepEnable = config.importKeepEnable,
+            importBatch = importBatchLabel,
         )
         return true
     }
@@ -116,6 +120,16 @@ class ImportBookSourceViewModelShared(
 
     /** 自定义分组名 (null/空 表示不修改分组), 由 app 端 UI 设置。 */
     var groupName: String? = null
+
+    /**
+     * 本次导入的批次标签 (哪一份 JSON/URL 把这些源写进来的), 书源管理按它分组展示。
+     *
+     * - **谁来设**: 调用方可显式设 (本地导入传文件名); 没设时 [importSource] 自己推
+     *   (URL → 取地址里那段文件名/域名; 纯 JSON → 「MM-dd HH:mm」时间戳)。
+     * - **谁不设**: 订阅每日自动更新直接调 [preImportAwait], 不经过 [importSource],
+     *   标签保持 null → 不改批次。否则每天更新一次就换一次组, 分组毫无意义。
+     */
+    var importBatchLabel: String? = null
 
     /**
      * 事件流工厂: replay=1 + DROP_OLDEST, 语义对齐 LiveData.postValue。
@@ -189,6 +203,7 @@ class ImportBookSourceViewModelShared(
         val keepName = if (frozen != null) frozen.keepName else AppConfigProviders.get().importKeepName
         val keepGroup = if (frozen != null) frozen.keepGroup else AppConfigProviders.get().importKeepGroup
         val keepEnable = if (frozen != null) frozen.keepEnable else AppConfigProviders.get().importKeepEnable
+        val batch = (if (frozen != null) frozen.importBatch else importBatchLabel)?.trim()
         val selectSource = arrayListOf<BookSource>()
         checkedList.forEachIndexed { index, b ->
             if (b) {
@@ -213,6 +228,13 @@ class ImportBookSourceViewModelShared(
                     } else {
                         group
                     }
+                }
+                // 批次: 本次导入有标签就打上; 没有 (订阅每日自动更新走的就是这条) 则沿用本地
+                // 已存的批次 —— 否则每天一次的自动更新会把老源的批次清空, 分组当场散架
+                source.importBatch = if (!batch.isNullOrEmpty()) {
+                    batch
+                } else {
+                    checkSources[index]?.importBatch?.takeIf { it.isNotBlank() } ?: source.importBatch
                 }
                 selectSource.add(source)
             }
@@ -284,6 +306,9 @@ class ImportBookSourceViewModelShared(
      * @param text 纯文本 (URL / JSON / sourceUrls JSON) 或 file:// 载荷 (由本类入口读成文本)
      */
     fun importSource(text: String) {
+        // 只有手动导入入口推批次标签: 订阅每日自动更新直接调 preImportAwait, 不经过这里,
+        // 标签保持 null → 不改批次 (否则每天更新一次换一次组)
+        if (importBatchLabel == null) importBatchLabel = deriveImportBatchLabel(text)
         Coroutine.async(scope = scope) {
             preImportAwait(text)
         }.onError {
@@ -453,4 +478,33 @@ class ImportBookSourceViewModelShared(
         }
         _successState.tryEmit(allSources.size)
     }
+}
+
+/**
+ * 推导导入批次标签 (书源管理按批次分组用)。
+ *
+ * - **URL**: 取最后一段路径; 像文件名 (`0827.json`) 直接用它, 无扩展名的短路径退回
+ *   `域名/段` (`www.饭太硬.com/tv`), 免得两个不同站都叫 `tv` 撞成一组; 没路径就用域名。
+ * - **纯 JSON**: 载荷本身没有名字, 用导入时刻 —— 同一分钟内重复导入会并成一组, 可接受。
+ *
+ * 拆成顶层函数是为了能单测 ([io.legado.app.ui.association.ImportBatchLabelTest])。
+ */
+internal fun deriveImportBatchLabel(text: String): String {
+    val trimmed = text.trim()
+    if (!trimmed.isAbsUrl()) {
+        return ThreadSafeDateFormat("MM-dd HH:mm").format(systemCurrentTimeMillis())
+    }
+    // 只剥协议再切: 直接 substringAfter("/") 会把 "https://" 的第一个斜杠当成分隔符,
+    // 路径段里混进 "/域名", "http://a.com/tv" 与 "http://b.com/tv" 就分不出组了
+    val noQuery = trimmed.substringBefore('#').substringBefore('?').trimEnd('/')
+    val withoutScheme = noQuery.substringAfter("://", noQuery)
+    val authority = withoutScheme.substringBefore('/')
+    val path = withoutScheme.substringAfter('/', "")
+    val last = path.substringAfterLast('/')
+    return when {
+        last.isEmpty() -> authority
+        last.contains('.') -> last
+        path == last -> "$authority/$last"
+        else -> last
+    }.ifBlank { trimmed }
 }

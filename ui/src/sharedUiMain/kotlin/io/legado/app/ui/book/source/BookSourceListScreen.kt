@@ -76,7 +76,9 @@ import legado.ui.generated.resources.enable_explore
 import legado.ui.generated.resources.enabled
 import legado.ui.generated.resources.enabled_explore
 import legado.ui.generated.resources.group_manage
+import legado.ui.generated.resources.group_sources_by_book_group
 import legado.ui.generated.resources.group_sources_by_domain
+import legado.ui.generated.resources.group_sources_by_import
 import legado.ui.generated.resources.help
 import legado.ui.generated.resources.ic_edit
 import legado.ui.generated.resources.ic_groups
@@ -84,6 +86,7 @@ import legado.ui.generated.resources.ic_more_vert
 import legado.ui.generated.resources.ic_network_check
 import legado.ui.generated.resources.ic_search
 import legado.ui.generated.resources.ic_sort
+import legado.ui.generated.resources.import_batch_untitled
 import legado.ui.generated.resources.import_local
 import legado.ui.generated.resources.import_on_line
 import legado.ui.generated.resources.is_enabled
@@ -144,16 +147,46 @@ fun BookSourceListScreen(
     listModifier: Modifier = Modifier,
 ) {
     val checkState by Debug.checkState.collectAsState()
-    // 按域名分组时各 host 组首项 url 集合 (分组标题项由骨架插到这些项之前), 避免 item 内 O(n) 回查
-    val headerUrls = remember(state.sources, state.groupSourcesByDomain) {
-        if (!state.groupSourcesByDomain) emptySet()
+    // 分组标题的"键": 域名 / 导入批次 / 书源分组, 分组都没开时恒空串。
+    // 读行数据自带的字段即可, 不必回调宿主。
+    val strUntitledBatch = stringResource(Res.string.import_batch_untitled)
+    val strNoGroup = stringResource(Res.string.no_group)
+    val grouping = state.groupSourcesByDomain || state.groupSourcesByImport ||
+        state.groupSourcesByBookGroup
+    val headerKeyOf: (BookSourcePart) -> String = remember(
+        state.groupSourcesByDomain,
+        state.groupSourcesByImport,
+        state.groupSourcesByBookGroup,
+        strUntitledBatch,
+        strNoGroup,
+        callbacks,
+    ) {
+        { part ->
+            when {
+                state.groupSourcesByDomain -> callbacks.getSourceHost(part.bookSourceUrl)
+                state.groupSourcesByImport -> part.importBatch.ifBlank { strUntitledBatch }
+                state.groupSourcesByBookGroup -> part.firstGroupName().ifBlank { strNoGroup }
+                else -> ""
+            }
+        }
+    }
+    // 折叠: 只藏条目不藏标题 (标题行留着才点得回来)。未分组态 collapsedHeaders 恒空
+    val visibleAt: ((BookSourcePart) -> Boolean)? = remember(
+        grouping, headerKeyOf, state.collapsedHeaders,
+    ) {
+        if (!grouping) null else { part -> headerKeyOf(part) !in state.collapsedHeaders }
+    }
+    // 分组时各组首项 url 集合 (分组标题项由骨架插到这些项之前), 避免 item 内 O(n) 回查。
+    // 判据是"键变了", 不是"键等于上一个 host" —— 导入批次的键是任意字符串, 通用写法两种分组共用
+    val headerUrls = remember(state.sources, grouping, headerKeyOf) {
+        if (!grouping) emptySet()
         else buildSet {
-            var lastHost: String? = null
+            var lastKey: String? = null
             state.sources.forEach { part ->
-                val host = callbacks.getSourceHost(part.bookSourceUrl)
-                if (host != lastHost) {
+                val key = headerKeyOf(part)
+                if (key != lastKey) {
                     add(part.bookSourceUrl)
-                    lastHost = host
+                    lastKey = key
                 }
             }
         }
@@ -161,22 +194,23 @@ fun BookSourceListScreen(
     // 行首图标的加载闸门: 滚动中不发起请求, 滑停后放行。
     // 读取走快照观察 (不在组合期读), 滚动起停不给每一行添重组
     val isScrollIdle = remember(listState) { { !listState.isScrollInProgress } }
-    // 手动排序且未按域名分组时才允许拖拽 (对照原 itemTouchCallback.isCanDrag)
-    val canDrag = state.sort == BookSourceSort.Default && !state.groupSourcesByDomain
-    // 按域名分组: 分组标题占满整行 (对齐阅读记录页按日分组的分节形态), 不再画在条目内部;
+    // 手动排序且未分组时才允许拖拽 (对照原 itemTouchCallback.isCanDrag)
+    val canDrag = state.sort == BookSourceSort.Default && !grouping
+    // 分组: 分组标题占满整行 (对齐阅读记录页按日分组的分节形态), 不再画在条目内部;
     // remember 稳定引用: 否则每次重组重建条目表
-    val headerOf = remember(state.groupSourcesByDomain, headerUrls, callbacks) {
+    val headerOf = remember(grouping, headerUrls, headerKeyOf) {
         { part: BookSourcePart ->
-            if (state.groupSourcesByDomain && headerUrls.contains(part.bookSourceUrl)) {
-                callbacks.getSourceHost(part.bookSourceUrl)
+            if (grouping && headerUrls.contains(part.bookSourceUrl)) {
+                headerKeyOf(part)
             } else {
                 ""
             }
         }
     }
-    // 网格下标 → 数据下标 (分组标题占一个网格下标): 边缘拖选与列表项按数据下标回传
-    val gridIndexMap = remember(state.sources, headerOf) {
-        manageGridIndexMap(state.sources, headerOf)
+    // 网格下标 → 数据下标 (分组标题占一个网格下标): 边缘拖选与列表项按数据下标回传。
+    // visibleAt 必须与骨架传同一个, 否则两边条目表错位、拖选取错行
+    val gridIndexMap = remember(state.sources, headerOf, visibleAt) {
+        manageGridIndexMap(state.sources, headerOf, visibleAt)
     }
     // 数据下标 → 选中态查询 (item 内部回调也用数据下标, 不走网格下标)
     val isSelectedAt: (Int) -> Boolean = { index ->
@@ -207,6 +241,10 @@ fun BookSourceListScreen(
         ),
         emptyText = stringResource(Res.string.empty),
         headerOf = headerOf,
+        // 折叠: 只藏条目、标题行永远留着 —— 标题没了这一组就再也展不开
+        visibleAt = visibleAt,
+        onHeaderClick = callbacks.onToggleCollapseHeader,
+        collapsedHeaders = state.collapsedHeaders,
         titleBar = {
             AppTitleBar(
                 title = stringResource(Res.string.book_source),
@@ -275,6 +313,25 @@ data class BookSourceListState(
     val sort: BookSourceSort = BookSourceSort.Default,
     val sortAscending: Boolean = true,
     val groupSourcesByDomain: Boolean = false,
+    /**
+     * 按**导入批次**分组 (哪一次导入把这条源写进来的)。与 [groupSourcesByDomain] 互斥:
+     * 两种分组都要占整行标题, 同时开会让标题交错错乱。
+     */
+    val groupSourcesByImport: Boolean = false,
+    /**
+     * 按**书源分组**分节 (自建的「能用」这类分组), 每节可折叠。与另两种分组互斥。
+     *
+     * 分组字段是多值的, 一条源只归到它自己列出的第一个分组 (LazyGrid 的 key 要求唯一)。
+     *
+     * 默认开: 这是日常看列表的形态 (分组本来就该看得见), 另两种是偶发的排障视角, 默认关。
+     * 三种分组都是页内状态, 不落库, 重启回到这里的默认值。
+     */
+    val groupSourcesByBookGroup: Boolean = true,
+    /**
+     * 已折叠的分节键。键 = [BookSourceListScreen] 算出的标题文本 (域名 / 批次标签 /
+     * 分组名 / 未分组), 与 [RuleManageScaffold] 的 [headerOf] 同源, 才能对上标题行。
+     */
+    val collapsedHeaders: Set<String> = emptySet(),
     /** 行首图标位是否显示; 关闭时整格不渲染 (列表回到无图标的紧凑形态), 也不发起图片加载。 */
     val showSourceIcon: Boolean = ShowSourceIconDefault,
     val checkSourceMsg: String? = null,
@@ -291,6 +348,12 @@ data class BookSourceListCallbacks(
     val onSortChange: (BookSourceSort) -> Unit = {},
     val onToggleSortDesc: () -> Unit = {},
     val onToggleGroupByDomain: () -> Unit = {},
+    /** 按导入批次分组 (与按域名分组互斥, 宿主负责在事件里关掉另一个) */
+    val onToggleGroupByImport: () -> Unit = {},
+    /** 按书源分组分节并可折叠 (与另两种分组互斥) */
+    val onToggleGroupByBookGroup: () -> Unit = {},
+    /** 点分组标题: 折叠/展开该节 (键 = 标题文本) */
+    val onToggleCollapseHeader: (String) -> Unit = {},
     val onToggleShowSourceIcon: () -> Unit = {},
     val onToggle: (BookSourcePart, Boolean) -> Unit = { _, _ -> },
     val onSelectAll: (Boolean) -> Unit = {},
@@ -351,6 +414,8 @@ private fun BookSourceActions(state: BookSourceListState, callbacks: BookSourceL
     val strImportLocal = stringResource(Res.string.import_local)
     val strImportOnline = stringResource(Res.string.import_on_line)
     val strGroupSourcesByDomain = stringResource(Res.string.group_sources_by_domain)
+    val strGroupSourcesByImport = stringResource(Res.string.group_sources_by_import)
+    val strGroupSourcesByBookGroup = stringResource(Res.string.group_sources_by_book_group)
     val strShowSourceIcon = stringResource(Res.string.show_source_icon)
     val strCheckConfig = stringResource(Res.string.check_source_config)
     val strHelp = stringResource(Res.string.help)
@@ -417,6 +482,18 @@ private fun BookSourceActions(state: BookSourceListState, callbacks: BookSourceL
             text = strGroupSourcesByDomain,
             checked = state.groupSourcesByDomain,
         ) { dismiss(); callbacks.onToggleGroupByDomain() }
+        // 按导入批次分组: 让"这次导入的 JSON"与"之前导入的 JSON"各占一段, 不混排在一起。
+        // 与按域名分组互斥 (两种标题都会占整行, 同开会让分节错乱), 宿主在事件里关掉另一个
+        CheckDropdownItem(
+            text = strGroupSourcesByImport,
+            checked = state.groupSourcesByImport,
+        ) { dismiss(); callbacks.onToggleGroupByImport() }
+        // 按书源分组折叠: 「能用」这类自建分组各占一节, 点标题行折叠/展开。
+        // 三种分组互斥 —— 标题都占整行, 同开会让分节错乱
+        CheckDropdownItem(
+            text = strGroupSourcesByBookGroup,
+            checked = state.groupSourcesByBookGroup,
+        ) { dismiss(); callbacks.onToggleGroupByBookGroup() }
         CheckDropdownItem(
             text = strShowSourceIcon,
             checked = state.showSourceIcon,

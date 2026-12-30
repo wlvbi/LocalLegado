@@ -1,22 +1,29 @@
 package io.legado.app.ui.compose.component
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.DropdownMenuItem
+import androidx.compose.material.Icon
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.legado.app.ui.compose.platform.rememberPainter
 import io.legado.app.ui.compose.theme.AppTheme
 import io.legado.app.ui.compose.theme.AppTheme.DesignTokens
 import legado.ui.generated.resources.Res
@@ -44,12 +51,17 @@ private sealed interface Entry<out T> {
 }
 
 /** 按 [headerOf] 把数据列表展开为网格条目表 (标题占一个网格条目, 不占数据下标)。 */
-private fun <T> buildEntries(items: List<T>, headerOf: ((T) -> String)?): List<Entry<T>> =
+private fun <T> buildEntries(
+    items: List<T>,
+    headerOf: ((T) -> String)?,
+    /** 返回 false 的行不出条目, 但它的分组标题照出 (折叠后 0 项的组仍要留得住标题) */
+    visibleAt: ((T) -> Boolean)? = null,
+): List<Entry<T>> =
     buildList {
         items.forEachIndexed { index, item ->
             val header = headerOf?.invoke(item).orEmpty()
             if (header.isNotEmpty()) add(Entry.Header(header, index))
-            add(Entry.Row(item, index))
+            if (visibleAt?.invoke(item) != false) add(Entry.Row(item, index))
         }
     }
 
@@ -58,8 +70,13 @@ private fun <T> buildEntries(items: List<T>, headerOf: ((T) -> String)?): List<E
  * 分组标题占一个网格下标但不占数据下标, 该位置返回 -1; 越界返回 null。
  * 供带分组标题的调用方把网格回调 (拖选/滚动定位) 还原到数据下标。
  */
-fun <T> manageGridIndexMap(items: List<T>, headerOf: ((T) -> String)? = null): IntArray =
-    buildEntries(items, headerOf)
+fun <T> manageGridIndexMap(
+    items: List<T>,
+    headerOf: ((T) -> String)? = null,
+    /** 必须与 [RuleManageScaffold] 传同一个, 否则两边条目表错位、拖选取错行 */
+    visibleAt: ((T) -> Boolean)? = null,
+): IntArray =
+    buildEntries(items, headerOf, visibleAt)
         .map { if (it is Entry.Row) it.dataIndex else GridIndexHeader }
         .toIntArray()
 
@@ -109,11 +126,20 @@ fun <T> RuleManageScaffold(
      * (底栏自身已避让手势条, 再叠一层就是双重避让) */
     bottomPadding: PaddingValues = PaddingValues(0.dp),
     headerOf: ((T) -> String)? = null,
+    /** 返回 false 的行不渲染 (该组被折叠); 分组标题不受影响, 照样占一行。与 [headerOf] 配套 */
+    visibleAt: ((T) -> Boolean)? = null,
+    /**
+     * 分组标题可点按折叠: 点标题切换该组展开/收起。null = 标题不可点 (原行为)。
+     * 与 [visibleAt] 一起用 —— 标题行永远留着, 折叠掉的组才点得回来。
+     */
+    onHeaderClick: ((String) -> Unit)? = null,
+    /** 已折叠的分组标题, 决定 ▸/▾ 指示方向 */
+    collapsedHeaders: Set<String> = emptySet(),
     itemContent: @Composable ReorderableCollectionItemScope.(item: T) -> Unit,
 ) {
     // 网格条目 = 可选的分组标题 + 数据项; 标题占满整行, 数据项按列排布
     // headerOf 为 null (多数调用方) 时 entries 与 items 一一对应, 且 remember 只随 items 失效
-    val entries = remember(items, headerOf) { buildEntries(items, headerOf) }
+    val entries = remember(items, headerOf, visibleAt) { buildEntries(items, headerOf, visibleAt) }
     val reorderState = rememberReorderableLazyGridState(listState) { from, to ->
         // 库回调给的是条目信息 (取 .index 还原网格下标); 任一端是分组标题
         // (分组态本就不允许拖拽) 时忽略
@@ -157,16 +183,43 @@ fun <T> RuleManageScaffold(
                         },
                     ) { entry ->
                         when (entry) {
-                            is Entry.Header -> Text(
-                                text = entry.text,
-                                color = AppTheme.colors.accent,
-                                modifier = Modifier
+                            is Entry.Header -> {
+                                val headerMod = Modifier
                                     .fillMaxWidth()
                                     .padding(
                                         horizontal = DesignTokens.spacingDefault,
                                         vertical = DesignTokens.spacingXs,
-                                    ),
-                            )
+                                    )
+                                val click = onHeaderClick
+                                if (click == null) {
+                                    Text(
+                                        text = entry.text,
+                                        color = AppTheme.colors.accent,
+                                        modifier = headerMod,
+                                    )
+                                } else {
+                                    // 折叠态只藏条目、不藏标题行:标题没了这组就再也展不开了
+                                    Row(
+                                        headerMod.clickable { click(entry.text) },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Icon(
+                                            painter = rememberPainter(
+                                                if (entry.text in collapsedHeaders) {
+                                                    "ic_expand_more"
+                                                } else {
+                                                    "ic_expand_less"
+                                                }
+                                            ),
+                                            contentDescription = null,
+                                            tint = AppTheme.colors.accent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                        Spacer(Modifier.width(DesignTokens.spacingXs))
+                                        Text(entry.text, color = AppTheme.colors.accent)
+                                    }
+                                }
+                            }
 
                             is Entry.Row -> ReorderableItem(
                                 state = reorderState,

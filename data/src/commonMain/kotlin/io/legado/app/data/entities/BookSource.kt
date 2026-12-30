@@ -132,7 +132,16 @@ data class BookSource(
     // 段评规则
     // rule JSON 值可能是对象, 需原样转字符串
     @Serializable(with = RuleStringSerializer::class)
-    var ruleReview: String? = null
+    var ruleReview: String? = null,
+    /**
+     * 导入批次标签 (哪一次导入把这条源写进来的)。
+     *
+     * 书源管理可按它分组展示, 让"这次导入的 JSON"与"之前导入的 JSON"不混在一起排。
+     * 空串 = 该字段上线之前导入的旧源 (归到"未标记导入"一组)。
+     * 仅手动导入写入; 订阅每日自动更新走的是另一条入口, 不改批次, 否则每天都会换组。
+     */
+    @ColumnInfo(defaultValue = "")
+    var importBatch: String = ""
 ) : BaseSource {
 
     @Ignore

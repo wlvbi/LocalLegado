@@ -73,6 +73,7 @@ import io.legado.app.ui.compose.component.estimateGridHeight
 import io.legado.app.ui.compose.component.listItemFocus
 import io.legado.app.ui.compose.component.toGridPackSpec
 import io.legado.app.ui.compose.platform.rememberNavigationBarPaddingValues
+import io.legado.app.ui.compose.platform.rememberPainter
 import io.legado.app.ui.compose.platform.platformStatusBarPadding
 import io.legado.app.ui.compose.theme.AppTheme
 import io.legado.app.ui.compose.theme.AppTheme.DesignTokens
@@ -97,6 +98,7 @@ import legado.ui.generated.resources.ic_more_vert
 import legado.ui.generated.resources.ic_network_check
 import legado.ui.generated.resources.login
 import legado.ui.generated.resources.more_menu
+import legado.ui.generated.resources.no_group
 import legado.ui.generated.resources.recheck_all_sources
 import legado.ui.generated.resources.recheck_source
 import legado.ui.generated.resources.refresh
@@ -334,6 +336,28 @@ fun ExploreScreen(
         Box(Modifier.fillMaxSize()) {
             val sources = state.sources
             val pinned = state.pinned
+            // ===== 书源按书源分组折叠 (与书源管理「按书源分组折叠」同一套视觉) =====
+            // 组标题可点收起/展开; 折叠只藏行、不藏标题 —— 标题没了这组就再也展不开。
+            // 排序与书源管理同口径: 组序取 groups 菜单的顺序, 无分组的沉底, 组内按名称/自定义序
+            val strNoGroup = stringResource(Res.string.no_group)
+            val grouping = !batchMode
+            val sourceGroups = remember(sources, state.groups, grouping, strNoGroup) {
+                if (!grouping) {
+                    listOf("" to sources)
+                } else {
+                    val order = state.groups.withIndex().associate { (i, name) -> name to i }
+                    sources
+                        .sortedWith(
+                            compareBy<BookSourcePart> { it.firstGroupName().isEmpty() }
+                                .thenBy { order[it.firstGroupName()] ?: Int.MAX_VALUE }
+                                .thenBy { it.firstGroupName() }
+                                .thenBy { it.customOrder },
+                        )
+                        .groupBy { it.firstGroupName().ifBlank { strNoGroup } }
+                        .map { (name, list) -> name to list }
+                }
+            }
+            var collapsedHeaders by remember { mutableStateOf<Set<String>>(emptySet()) }
             if (sources.isEmpty() && state.searchKey.isEmpty()) {
                 Text(
                     text = stringResource(Res.string.explore_empty),
@@ -363,12 +387,54 @@ fun ExploreScreen(
                             PinnedSection(pinned, actions)
                         }
                     }
-                    items(
-                        sources,
-                        key = { it.bookSourceUrl },
-                        contentType = { if (state.expandedUrl == it.bookSourceUrl) "expanded" else "collapsed" },
-                    ) { item ->
-                        ExploreSourceItem(state, actions, item, expanded = state.expandedUrl == item.bookSourceUrl)
+                    // 分组标题 + 该组的行。批量模式 (group:xxx 筛选) 时 sourceGroups 只有一节
+                    // 且标题为空 → 不出标题行, 行为与改动前一致
+                    sourceGroups.forEach { (groupName, groupSources) ->
+                        if (groupName.isNotEmpty()) {
+                            val collapsed = groupName in collapsedHeaders
+                            item(key = "header:$groupName", contentType = "header") {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(
+                                            horizontal = DesignTokens.spacingDefault,
+                                            vertical = DesignTokens.spacingXs,
+                                        )
+                                        .clickable {
+                                            collapsedHeaders = if (collapsed) {
+                                                collapsedHeaders - groupName
+                                            } else {
+                                                collapsedHeaders + groupName
+                                            }
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        painter = rememberPainter(
+                                            if (collapsed) "ic_expand_more" else "ic_expand_less",
+                                        ),
+                                        contentDescription = null,
+                                        tint = colors.accent,
+                                        modifier = Modifier.padding(end = DesignTokens.spacingDefault),
+                                    )
+                                    Text(
+                                        text = groupName,
+                                        color = colors.accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            // 折叠只藏行、不藏标题: 标题没了这组就再也展不开
+                            if (collapsed) return@forEach
+                        }
+                        items(
+                            groupSources,
+                            key = { it.bookSourceUrl },
+                            contentType = { if (state.expandedUrl == it.bookSourceUrl) "expanded" else "collapsed" },
+                        ) { item ->
+                            ExploreSourceItem(state, actions, item, expanded = state.expandedUrl == item.bookSourceUrl)
+                        }
                     }
                 }
                 // 批量操作栏 (对照书源管理底部 SelectActionBar): 全选/反选/删除 + 溢出的启用/禁用。

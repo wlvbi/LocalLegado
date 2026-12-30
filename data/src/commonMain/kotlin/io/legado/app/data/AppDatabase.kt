@@ -52,7 +52,7 @@ import io.legado.app.data.entities.TxtTocRule
  * - DatabaseMigrations (80..83 手写 Migration) 统一在 commonMain 实现
  */
 @Database(
-    version = 90,
+    version = 91,
     exportSchema = true,
     entities = [Book::class, BookGroup::class, BookSource::class, BookChapter::class,
         ReplaceRule::class, SearchKeyword::class, Cookie::class,
@@ -69,6 +69,10 @@ import io.legado.app.data.entities.TxtTocRule
         AutoMigration(from = 87, to = 88),
         AutoMigration(from = 88, to = 89),
         AutoMigration(from = 89, to = 90, spec = Migration89To90::class),
+        // 90→91: book_sources 加 importBatch (导入批次标签, 书源管理按批次分组用)。
+        // 同时 book_sources_part 视图补该列 —— 视图 SQL 变更与 83→84 / 88→89 同形,
+        // 那两次也是裸 AutoMigration, 照旧不加 spec。
+        AutoMigration(from = 90, to = 91),
     ]
 )
 // DATABASE 作用域注册 Book.Converters: iOS/ohos KSP 处理 BookChapter.ForeignKey 跨实体解析时,
