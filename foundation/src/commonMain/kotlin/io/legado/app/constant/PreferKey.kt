@@ -95,6 +95,14 @@ object PreferKey {
     const val webDavMaxBackupCount = "webDavMaxBackupCount"
     const val cronet = "Cronet"
     const val autoPip = "autoPip"
+
+    /**
+     * 视频播放器二选一: "builtin" 应用内播放器 (默认) / "browser" 内置浏览器窗口。
+     * 同一集只允许其中一个出声 —— 有的书源正文规则自带
+     * `java.startBrowser(baseUrl, …)` 抢一个"浏览器播放器", 不做取舍就会两个同时播。
+     * 取值与读写见 io.legado.app.help.video.VideoPlayerMode。
+     */
+    const val videoPlayerMode = "videoPlayerMode"
     const val preDownloadNum = "preDownloadNum"
     const val mangaPreDownloadNum = "mangaPreDownloadNum"
     const val mangaAutoPageSpeed = "mangaAutoPageSpeed"

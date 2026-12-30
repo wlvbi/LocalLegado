@@ -19,6 +19,7 @@ import io.legado.app.help.coroutine.IoDispatcher
 import io.legado.app.help.coroutine.mainDispatcher
 import io.legado.app.help.showSourceLogin
 import io.legado.app.help.toast.Toasters
+import io.legado.app.help.video.VideoPlayerMode
 import io.legado.app.model.ReadTimeRecorder
 import io.legado.app.model.chapter.ChapterLoadState
 import io.legado.app.model.chapter.ChapterProgressSnapshot
@@ -962,6 +963,16 @@ class VideoPlayScreenModel : ScreenModel {
             persistProgress = false,
             seekPositionMs = controller?.positionMs ?: 0L,
         )
+    }
+
+    /**
+     * 播放器二选一 (内置 ↔ 浏览器) 切换: 落盘后立刻重装当前集, 按新模式重新起播。
+     *
+     * 不重装的话这一集已经播出去了, 切换要等到下一集才生效, 用户会以为按钮没反应。
+     */
+    fun onSwitchPlayerMode() {
+        VideoPlayerMode.toggle()
+        onRefreshChapter()
     }
 
     /**

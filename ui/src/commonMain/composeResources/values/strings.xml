@@ -229,6 +229,8 @@
     <string name="add_to_bookshelf">Add to Bookshelf</string>
     <string name="remove_from_bookshelf">Remove</string>
     <string name="copy_play_url">Copy Play Url</string>
+    <string name="video_player_mode_builtin">Player: built-in</string>
+    <string name="video_player_mode_browser">Player: browser</string>
     <string name="check_add_bookshelf">Would you like to add %1$s to your Bookshelf?</string>
     <string name="audio_play_wake_lock">Audio service wake-up lock</string>
     <string name="publish_lyric">Lyrics on car display</string>

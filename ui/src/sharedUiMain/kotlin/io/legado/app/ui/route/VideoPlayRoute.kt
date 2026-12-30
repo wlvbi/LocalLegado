@@ -26,6 +26,7 @@ import io.legado.app.constant.AppLog
 import io.legado.app.data.AppDbProviders
 import io.legado.app.help.book.isNotShelf
 import io.legado.app.help.config.AppConfigProviders
+import io.legado.app.help.video.VideoPlayerMode
 import io.legado.app.model.session.sessionCopy
 import io.legado.app.ui.about.AppLogDialog
 import io.legado.app.ui.book.bookmark.BookmarkDialog
@@ -72,6 +73,8 @@ import legado.ui.generated.resources.refresh
 import legado.ui.generated.resources.review
 import legado.ui.generated.resources.set_book_variable
 import legado.ui.generated.resources.set_source_variable
+import legado.ui.generated.resources.video_player_mode_browser
+import legado.ui.generated.resources.video_player_mode_builtin
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -466,6 +469,7 @@ fun VideoPlayRoute(
                 // 右上角菜单"全屏" = 窗口内全屏 (隐藏顶栏/选集网格, 对照 Activity toggleFullScreen);
                 // 右下角按钮 = 系统级全屏 (onToggleSystemFullScreen, 覆盖任务栏) —— 用户拍板两者行为区分
                 onFullScreen = screenModel::onToggleFullScreen,
+                onSwitchPlayerMode = screenModel::onSwitchPlayerMode,
                 onLogin = screenModel::onShowLogin,
                 onCopyPlayUrl = screenModel::onCopyPlayUrl,
                 onSourceVariable = screenModel::onShowSourceVariable,
@@ -538,6 +542,7 @@ private fun VideoOverflowMenu(
     hasLogin: Boolean,
     hasReview: Boolean,
     onFullScreen: () -> Unit,
+    onSwitchPlayerMode: () -> Unit,
     onLogin: () -> Unit,
     onCopyPlayUrl: () -> Unit,
     onSourceVariable: () -> Unit,
@@ -552,6 +557,16 @@ private fun VideoOverflowMenu(
         // 直投态只留与“一条地址”相容的动作: 全屏 / 复制地址 / 日志。
         // 登录、源/书变量、编辑书源、书评、添加书签全部依赖书与书源, 一并隐去。
         if (!isDirect) {
+            // 播放器二选一 (内置 ↔ 浏览器): 标题显示**当前**这一档, 点一下切到另一档并重装本集。
+            // 有的书源正文规则自带 java.startBrowser 抢一个浏览器播放器, 不做取舍就会同一集
+            // 两个播放器同时出声 (见 VideoPlayerMode)。
+            VideoMenuItem(
+                if (VideoPlayerMode.isBrowser()) {
+                    Res.string.video_player_mode_browser
+                } else {
+                    Res.string.video_player_mode_builtin
+                }
+            ) { dismiss(); onSwitchPlayerMode() }
             if (hasLogin) {
                 VideoMenuItem(Res.string.login) { dismiss(); onLogin() }
             }

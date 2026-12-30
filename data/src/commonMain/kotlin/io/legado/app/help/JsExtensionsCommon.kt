@@ -26,6 +26,7 @@ import io.legado.app.help.source.SourceVerificationHelpShared
 import io.legado.app.help.toast.Toasters
 import io.legado.app.help.ui.OpenUrlProviders
 import io.legado.app.help.ui.OpenVideoPlayerProviders
+import io.legado.app.help.video.VideoPlayerMode
 import io.legado.app.model.analyzeRule.AnalyzeUrlFactories
 import io.legado.app.model.analyzeRule.QueryTTF
 import io.legado.app.model.script.jsContext
@@ -1010,6 +1011,9 @@ interface JsExtensionsCommon {
      */
     fun startBrowser(url: String, title: String) {
         jsContext.ensureActive()
+        // 视频章节正文规则常自带 java.startBrowser 抢一个"浏览器播放器"; 播放器二选一由
+        // VideoPlayerMode 裁决 (内置模式让路 / 浏览器模式记账后放行), 否则同一集会两个同时播
+        if (VideoPlayerMode.shouldYieldBrowser()) return
         // saveResult=false/refetchAfterSuccess=false 对齐原 app 端 SourceVerificationHelp.startBrowser 默认
         SourceVerificationHelpShared.startBrowser(
             getSource(), url, title,
@@ -1025,6 +1029,7 @@ interface JsExtensionsCommon {
      */
     fun startBrowser(url: String, title: String, asBottomSheet: Boolean) {
         jsContext.ensureActive()
+        if (VideoPlayerMode.shouldYieldBrowser()) return
         SourceVerificationHelpShared.startBrowser(
             getSource(),
             url,

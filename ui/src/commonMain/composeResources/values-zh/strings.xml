@@ -229,6 +229,8 @@
     <string name="add_to_bookshelf">放入书架</string>
     <string name="remove_from_bookshelf">删除书籍</string>
     <string name="copy_play_url">拷贝播放 URL</string>
+    <string name="video_player_mode_builtin">播放器：内置</string>
+    <string name="video_player_mode_browser">播放器：浏览器</string>
     <string name="check_add_bookshelf">是否将《%1$s》放入书架？</string>
     <string name="audio_play_wake_lock">音频服务唤醒锁</string>
     <string name="publish_lyric">车载歌词</string>

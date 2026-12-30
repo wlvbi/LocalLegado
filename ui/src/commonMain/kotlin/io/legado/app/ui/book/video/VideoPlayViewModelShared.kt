@@ -16,6 +16,8 @@ import io.legado.app.help.book.TocActiveProgress
 import io.legado.app.help.book.resolveWebDavPlayable
 import io.legado.app.help.coroutine.IoDispatcher
 import io.legado.app.help.coroutine.mainDispatcher
+import io.legado.app.help.source.SourceVerificationHelpShared
+import io.legado.app.help.video.VideoPlayerMode
 import io.legado.app.model.ReadTimeRecorder
 import io.legado.app.model.ResourceUrlPreloader
 import io.legado.app.model.analyzeRule.AnalyzeUrlCore
@@ -309,6 +311,38 @@ class VideoPlayViewModelShared(
             )
         }
         _videoUrl.value = input
+    }
+
+    /**
+     * 浏览器播放器模式下把这一集交给浏览器窗口 (见 [VideoPlayerMode])。
+     *
+     * 书源正文规则自带 `java.startBrowser` 的 (如"最大资源网"), 装载时已经开过窗
+     * ([VideoPlayerMode.browserOpened]), 这里不再重复开; 没有的源由这里补上,
+     * 否则切到浏览器播放器后谁都不播。
+     *
+     * @return true = 窗口就位, 应用内播放器应当让路
+     */
+    private fun handOffToBrowser(url: String): Boolean {
+        if (VideoPlayerMode.browserOpened) return true
+        val source = curBookSource ?: return false
+        val title = buildString {
+            curBook?.name?.takeIf { it.isNotBlank() }?.let { append(it) }
+            val episode = _curChapterTitle.value
+            if (episode.isNotBlank()) {
+                if (isNotEmpty()) append(" - ")
+                append(episode)
+            }
+        }.ifBlank { "legado" }
+        return runCatching {
+            SourceVerificationHelpShared.startBrowser(
+                source, url, title,
+                saveResult = false,
+                refetchAfterSuccess = false,
+            )
+            VideoPlayerMode.browserOpened = true
+        }.onFailure {
+            AppLog.put("浏览器播放器开窗失败\n${it.message}", it)
+        }.isSuccess
     }
 
     private val _videoSource = MutableStateFlow<VideoSource?>(null)
@@ -1047,6 +1081,9 @@ class VideoPlayViewModelShared(
                     block()
                     true
                 } ?: false
+            // 播放器二选一的记账窗口: 本轮装载里书源正文规则若调 java.startBrowser,
+            // 由 VideoPlayerMode 判定是"抢播放器"还是正常开窗 (finally 里一定收干净)
+            VideoPlayerMode.beginContentLoad()
             try {
                 // 有效缓存副本优先: 离线/断网也能直接起播; 清晰度选择在缓存态下不可用,
                 // 播不出时首次重试改走直链并恢复源配置
@@ -1057,6 +1094,8 @@ class VideoPlayViewModelShared(
                 if (cachedUri != null) {
                     publishCachedVideo(cachedUri, index, currentJob, epoch, chapter.url)
                 } else {
+                    // 只有当前这一集的正文解析允许开浏览器窗 (预解析前后章一律不让开)
+                    VideoPlayerMode.beginCurrentChapter()
                     val content = withContext<String?>(IoDispatcher) {
                         if (!stillCurrent()) return@withContext null
                         if (book.isLocal) {
@@ -1069,6 +1108,7 @@ class VideoPlayViewModelShared(
                             )
                         }
                     } ?: return
+                    VideoPlayerMode.endCurrentChapter()
                     check(content.isNotEmpty()) { "未获取到资源链接" }
                     if (!book.isLocal) {
                         ChapterProgressStore.persistResourceUrl(book, chapter, content) { stillCurrent() }
@@ -1124,6 +1164,7 @@ class VideoPlayViewModelShared(
                     _loadState.value = ChapterLoadState.Error("加载出错: ${e.message}")
                 }
             } finally {
+                VideoPlayerMode.endContentLoad()
                 commitIfCurrent {
                     if (_loadState.value is ChapterLoadState.Loading) {
                         _loadState.value = ChapterLoadState.Idle
@@ -1376,6 +1417,20 @@ class VideoPlayViewModelShared(
                 return@withCurrentJob
             }
             val parsedUrl = checkNotNull(parsed.url) { "Successful video parse must provide a URL" }
+            // 播放器二选一 (PreferKey.videoPlayerMode): 选了浏览器播放器就把这一集交给浏览器
+            // 窗口, 应用内播放器不装载 —— 否则书源正文规则 java.startBrowser 开的窗口与这里
+            // 各播一遍, 声音叠在一起。这里不写 _videoSource/_resolutions: 清晰度钮会把内置
+            // 播放器又拉起来, 等于回到两个同时播。
+            if (VideoPlayerMode.inVideoContent && VideoPlayerMode.isBrowser() &&
+                handOffToBrowser(parsedUrl.url)
+            ) {
+                _autoPlay.value = false
+                _loadState.value = ChapterLoadState.Error(
+                    "已交给浏览器窗口播放\n" +
+                        "想在应用内播放: 右上角菜单把「播放器」切到「内置」再刷新"
+                )
+                return@withCurrentJob
+            }
             acceptPublishedChapter(chapterUrl)
             // 写序必须先改状态源再发 url: 上一版把 currentResolutionIndex 排在两个 flow
             // 之后且它根本不是状态源, 收集器抢跑时只能读到刚被 loadChapter 重置的 0
