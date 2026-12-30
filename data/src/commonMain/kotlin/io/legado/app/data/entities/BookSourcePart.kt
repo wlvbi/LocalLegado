@@ -9,7 +9,8 @@ import kotlinx.serialization.Serializable
 @DatabaseView(
     """select bookSourceUrl, bookSourceName, bookSourceGroup, customOrder, enabled, enabledExplore,
     (ifnull(trim(loginUrl), '') <> '' or ifnull(trim(loginUi), '') <> '') hasLoginUrl, lastUpdateTime, respondTime, weight,
-    (ifnull(trim(exploreUrl), '') <> '') hasExploreUrl, bookSourceIcon, ifnull(importBatch, '') importBatch
+    (ifnull(trim(exploreUrl), '') <> '') hasExploreUrl, bookSourceIcon, ifnull(importBatch, '') importBatch,
+    ifnull(checkState, 0) checkState
     from book_sources""",
     viewName = "book_sources_part"
 )
@@ -39,7 +40,9 @@ data class BookSourcePart(
     // 行首图标地址 (网络地址或本地文件路径), 空 = 首字占位
     var bookSourceIcon: String? = null,
     // 导入批次标签 (空 = 该功能上线前导入的旧源), 见 BookSource.importBatch
-    var importBatch: String = ""
+    var importBatch: String = "",
+    // 上次校验结果 (CheckState.*): 0 未校验 / 1 能用 / 2 一半能用 / 3 完全不能用
+    var checkState: Int = 0
 ) {
 
     // 不覆写 equals/hashCode: 理由同 BookSource —— 只比 url 会让列表状态整表判等,
@@ -80,19 +83,9 @@ data class BookSourcePart(
         }
     }
 
-    /**
-     * 上一次「校验书源」是否判定这条源失效。
-     *
-     * `CheckSourceShared.checkSource` 失败时无条件 `addGroup("失效")`,
-     * `CheckSourceRunner` 末尾 `bookSourceDao.update(source)` 把分组写回库;
-     * 成功路径则在 `doCheckSource` 开头 `removeInvalidGroups()` 清掉旧标记 ——
-     * 所以 "失效" 这个分组 token 就是**持久化的检测结果**, 重启不丢。
-     * 校验项里还会带 "网站失效"/"js失效"/"校验超时" 等更细的原因组, 但它们都伴随 "失效"。
-     *
-     * 精确匹配单个分组 (而非 contains 子串), 与书源管理里 `group:失效` 的筛选口径一致,
-     * 避免把名字里恰好带"失效"两个字的自定义分组误判成红点。
-     */
-    fun isCheckFailed(): Boolean =
-        bookSourceGroup?.splitNotBlank(AppPattern.splitGroupRegex)?.contains("失效") == true
+    // 校验三态 (状态点) 由 UI 直接读 [checkState] 对照 io.legado.app.model.CheckState 分色:
+    // 能用绿 / 一半能用橙 / 完全不能用红。判据不再看 bookSourceGroup —— 旧实现把"失效"当分组
+    // token, 那会在按分组折叠的列表里撑出一整节, 分组从此只归用户自己管;
+    // UNKNOWN (从未校验) 画绿, 与改动前的默认观感一致。
 
 }

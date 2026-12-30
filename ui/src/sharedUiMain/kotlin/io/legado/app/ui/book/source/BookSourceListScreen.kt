@@ -76,12 +76,16 @@ import legado.ui.generated.resources.empty
 import legado.ui.generated.resources.enable_explore
 import legado.ui.generated.resources.enabled
 import legado.ui.generated.resources.enabled_explore
+import legado.ui.generated.resources.export
+import legado.ui.generated.resources.export_book_source
+import legado.ui.generated.resources.export_source_empty
 import legado.ui.generated.resources.group_manage
 import legado.ui.generated.resources.group_sources_by_book_group
 import legado.ui.generated.resources.group_sources_by_domain
 import legado.ui.generated.resources.group_sources_by_import
 import legado.ui.generated.resources.help
 import legado.ui.generated.resources.ic_edit
+import legado.ui.generated.resources.ic_export
 import legado.ui.generated.resources.ic_groups
 import legado.ui.generated.resources.ic_more_vert
 import legado.ui.generated.resources.ic_network_check
@@ -96,6 +100,7 @@ import legado.ui.generated.resources.menu_action_group
 import legado.ui.generated.resources.more_menu
 import legado.ui.generated.resources.need_login
 import legado.ui.generated.resources.no_group
+import legado.ui.generated.resources.recheck_source
 import legado.ui.generated.resources.recheck_all_sources
 import legado.ui.generated.resources.search
 import legado.ui.generated.resources.search_book_source
@@ -246,6 +251,11 @@ fun BookSourceListScreen(
         visibleAt = visibleAt,
         onHeaderClick = callbacks.onToggleCollapseHeader,
         collapsedHeaders = state.collapsedHeaders,
+        // 按标题回查该节数据: 标题键与 headerOf 同源, 折叠时行仍在 state.sources 里 (只藏渲染),
+        // 所以折叠掉的组照样能整组导出
+        onHeaderExport = { header ->
+            callbacks.onExportSources(state.sources.filter { headerKeyOf(it) == header })
+        },
         titleBar = {
             AppTitleBar(
                 title = stringResource(Res.string.book_source),
@@ -385,6 +395,16 @@ data class BookSourceListCallbacks(
     val onAddBookSource: () -> Unit = {},
     val onImportLocal: () -> Unit = {},
     val onImportOnline: () -> Unit = {},
+    /** 顶栏「导出」: 把当前列表 (受搜索/分组筛选) 整份导成 JSON, 不看勾选 */
+    val onExportList: () -> Unit = {},
+    /** 分组标题行右侧导出按钮: 只导出该节的书源 (由本页按标题回查, 宿主只负责导出) */
+    val onExportSources: (List<BookSourcePart>) -> Unit = {},
+    /** 行尾 ⋮「导出书源」: 单条导成 JSON */
+    val onExportSource: (BookSourcePart) -> Unit = {},
+    /** 点行首状态点: 弹出这条源上次检测失败的原因 (读 bookSourceComment 里的 // Error 行) */
+    val onShowCheckError: (BookSourcePart) -> Unit = {},
+    /** 行尾 ⋮「重新检测」: 只校验这一条 (与发现页行菜单同一个入口、同一条流水线) */
+    val onRecheckSource: (BookSourcePart) -> Unit = {},
     val onGroupManage: () -> Unit = {},
     val onHelp: () -> Unit = {},
     val onSelectActions: () -> List<SelectAction> = { emptyList() },
@@ -468,6 +488,14 @@ private fun BookSourceActions(state: BookSourceListState, callbacks: BookSourceL
                 MenuItem(group) { showGroup = false; callbacks.onQueryChange("group:$group") }
             }
         }
+    }
+    // 导出当前列表: 与批量栏「导出所选」同一条链路, 只是不看勾选、按当前筛选出的整表导
+    IconButton(onClick = callbacks.onExportList) {
+        Icon(
+            painter = painterResource(Res.drawable.ic_export),
+            contentDescription = stringResource(Res.string.export),
+            tint = colors.primaryText,
+        )
     }
     // 重新检测全部: 批量校验走下方批量栏的「校验所选」, 这里给一个不选中也能一键全检的入口
     // (与发现页顶栏同一个图标、同一条 CheckSourceShared 流水线)
@@ -583,6 +611,8 @@ private fun ReorderableCollectionItemScope.BookSourceItem(
     val strEnableExplore = stringResource(Res.string.enable_explore)
     val strDisableExplore = stringResource(Res.string.disable_explore)
     val strAdjustGroups = stringResource(Res.string.adjust_group)
+    val strExportSource = stringResource(Res.string.export_book_source)
+    val strRecheckSource = stringResource(Res.string.recheck_source)
     val strEdit = stringResource(Res.string.edit)
     val strMoreMenu = stringResource(Res.string.more_menu)
 
@@ -658,15 +688,21 @@ private fun ReorderableCollectionItemScope.BookSourceItem(
                         modifier = Modifier.size(24.dp),
                     )
                 }
-                // 检测状态点: 与发现页行首同一个判据 BookSourcePart.isCheckFailed
-                // (CheckSourceShared 失败时无条件打"失效"组、成功路径清掉, 重启不丢)
+                // 检测状态点: 能用绿 / 一半能用橙 / 完全不能用红 (与发现页共用 checkStateColor)。
+                // 结果存 book_sources.checkState 列, 重启不丢; **不写分组** —— 写了会在
+                // 「按书源分组折叠」下撑出"失效"一整节, 淹掉用户自己建的分组。
+                // 从未校验 (UNKNOWN) 一律绿, 与改动前的默认观感一致。
+                // 点它看上次检测失败的原因: 点可视直径只有 8dp, 先 clickable 再 padding 把
+                // 命中区撑到 16dp (padding 在 size 之前才不会把点本身画大)
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
                         .padding(end = DesignTokens.spacingXs)
+                        .clickable { callbacks.onShowCheckError(item) }
+                        .padding(4.dp)
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(if (item.isCheckFailed()) Color(0xFFE53935) else Color(0xFF43A047)),
+                        .background(checkStateColor(item.checkState)),
                 )
                 BookSourceItemMenu(
                     sort = sort,
@@ -683,6 +719,8 @@ private fun ReorderableCollectionItemScope.BookSourceItem(
                     strEnableExplore = strEnableExplore,
                     strDisableExplore = strDisableExplore,
                     strAdjustGroups = strAdjustGroups,
+                    strExportSource = strExportSource,
+                    strRecheckSource = strRecheckSource,
                 )
             }
         }
@@ -724,6 +762,8 @@ private fun BookSourceItemMenu(
     strEnableExplore: String,
     strDisableExplore: String,
     strAdjustGroups: String,
+    strExportSource: String,
+    strRecheckSource: String,
 ) {
     val colors = AppTheme.colors
     AppDropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
@@ -760,6 +800,14 @@ private fun BookSourceItemMenu(
         // 调整分组: 不用勾选整批、不用进书源编辑页, 就地改这一条挂了哪些组 (含新建)
         DropdownMenuItem(onClick = { onDismiss(); callbacks.onAdjustGroups(item) }) {
             Text(strAdjustGroups, color = colors.primaryText)
+        }
+        // 导出单条: 与顶栏「导出」同一条链路, 只是 selection 就这一条
+        DropdownMenuItem(onClick = { onDismiss(); callbacks.onExportSource(item) }) {
+            Text(strExportSource, color = colors.primaryText)
+        }
+        // 重新检测只跑这一条: 行首状态点可能是上次全量检测留下的误报, 源其实还能用
+        DropdownMenuItem(onClick = { onDismiss(); callbacks.onRecheckSource(item) }) {
+            Text(strRecheckSource, color = colors.primaryText)
         }
     }
 }

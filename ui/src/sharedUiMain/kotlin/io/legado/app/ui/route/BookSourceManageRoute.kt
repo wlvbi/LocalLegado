@@ -20,13 +20,16 @@ import io.legado.app.help.coroutine.IoDispatcher
 import io.legado.app.help.showSourceLogin
 import io.legado.app.help.storage.BackupFileOps
 import io.legado.app.help.toast.Toasters
+import io.legado.app.model.CheckState
 import io.legado.app.model.Debug
 import io.legado.app.ui.association.ImportBookSourceItemsDialog
 import io.legado.app.ui.association.ImportBookSourceViewModelShared
 import io.legado.app.ui.book.search.SearchScope
 import io.legado.app.ui.book.source.AdjustSourceGroupsDialog
+import io.legado.app.ui.book.source.CheckErrorDialog
 import io.legado.app.ui.book.source.BookSourceListCallbacks
 import io.legado.app.ui.book.source.BookSourceListScreen
+import io.legado.app.ui.book.source.SEARCH_KEY_CHECK_FAILED
 import io.legado.app.ui.book.source.SourceFilter
 import io.legado.app.ui.book.source.manage.BookSourceGroupManageDialog
 import io.legado.app.ui.book.source.manage.BookSourceScreenModel
@@ -63,9 +66,11 @@ import legado.ui.generated.resources.enable_selection
 import legado.ui.generated.resources.enabled
 import legado.ui.generated.resources.enabled_explore
 import legado.ui.generated.resources.export_selection
+import legado.ui.generated.resources.export_source_empty
 import legado.ui.generated.resources.need_login
 import legado.ui.generated.resources.no
 import legado.ui.generated.resources.no_group
+import legado.ui.generated.resources.ok
 import legado.ui.generated.resources.remove_group
 import legado.ui.generated.resources.selection_to_bottom
 import legado.ui.generated.resources.selection_to_top
@@ -120,6 +125,8 @@ fun BookSourceManageRoute(
                     searchKey == strNoGroup -> SourceFilter.NoGroup
                     searchKey == strEnabledExplore -> SourceFilter.EnabledExplore
                     searchKey == strDisabledExplore -> SourceFilter.DisabledExplore
+                    // 校验完自动筛"完全不能用"用的键 (对照旧版的 group:失效 —— 那时结果写分组)
+                    searchKey == SEARCH_KEY_CHECK_FAILED -> SourceFilter.CheckFailed
                     searchKey.startsWith("group:") ->
                         SourceFilter.Group(searchKey.substringAfter("group:"))
 
@@ -149,10 +156,16 @@ fun BookSourceManageRoute(
     // 导入失败 / 解析出 0 条的提示文案, 显示在对话框内 (对照原版 ImportBookSourceDialog 的 tv_msg)
     var importError by remember { mutableStateOf<String?>(null) }
     val strWrongFormat = stringResource(Res.string.wrong_format)
+    val strExportEmpty = stringResource(Res.string.export_source_empty)
     // 删除确认对话框 (对照 app 端 del / delSelection 内 alert)
     var delTarget by remember { mutableStateOf<BookSourcePart?>(null) }
     // 行尾 ⋮「调整分组」的目标源 (对话框挂在本层, 不挂行内: 行滚出视口就组合释放, 弹窗会跟着没)
     var adjustTarget by remember { mutableStateOf<BookSourcePart?>(null) }
+    // 点行首状态点弹出的"上次检测失败原因"的目标源; null = 不显示
+    var checkErrorTarget by remember { mutableStateOf<BookSourcePart?>(null) }
+    // 只校验单条时置位: 检测完成的"自动筛出失效源"是给全量检测用的 (跑完直接全选删除),
+    // 单条检测也触发的话, 点一下某一行的「重新检测」整个列表就跳到筛选态了
+    var singleCheckRequested by remember { mutableStateOf(false) }
     var showDelSelection by remember { mutableStateOf(false) }
     // 书源分组管理对话框 (对照 app 端 GroupManageDialog; 管理 BookSource.bookSourceGroup, 非书架 BookGroup)
     var showGroupManage by remember { mutableStateOf(false) }
@@ -194,13 +207,21 @@ fun BookSourceManageRoute(
         FlowBus.with(EventBus.CHECK_SOURCE_DONE).collect {
             screenModel.dispatch(BookSourceUiEvent.HideCheckSource)
             val st = screenModel.state.value
+            // 单条检测不抢列表: 跳过这次自动筛选, 只让状态点就地更新
+            if (singleCheckRequested) {
+                singleCheckRequested = false
+                return@collect
+            }
             if (st.searchKey.isEmpty()) {
-                // 失效源已统一带"失效"分组：用 group: 前缀按组精确筛选，避免模糊搜"失效"
-                // 误命中名称/URL 含"失效"的源；筛选后全选+删除即可一次性清掉。
-                // 判定必须与筛选动作严格一致 (精确"失效"组): 旧版存量源的"网站失效"等分组
-                // 不含独立"失效" token, group:失效 筛不出 —— 重新校验后才归入"失效"组
-                if (st.groups.any { it == "失效" }) {
-                    screenModel.dispatch(BookSourceUiEvent.Search("group:失效"))
+                // 结果不再进分组 (写了会在按分组折叠下撑出"失效"一整节), 按 checkState 列筛:
+                // 只筛"完全不能用"的红点源, 筛完全选+删除即可一次性清掉 (对照旧版 group:失效)。
+                // 判定与筛选动作同口径: 都取 CheckState.FAILED
+                val anyFailed = withContext(IoDispatcher) {
+                    AppDbProviders.get().bookSourceDao.allPart()
+                        .any { it.checkState == CheckState.FAILED }
+                }
+                if (anyFailed) {
+                    screenModel.dispatch(BookSourceUiEvent.Search(SEARCH_KEY_CHECK_FAILED))
                     Toasters.get().toast("发现有失效书源，已为您自动筛选！")
                     return@collect
                 }
@@ -312,6 +333,12 @@ fun BookSourceManageRoute(
             },
             onDel = { delTarget = it },
             onAdjustGroups = { adjustTarget = it },
+            // 行尾 ⋮「重新检测」: 只校验这一条, 与发现页行菜单同一条 CheckSourceShared 流水线
+            onRecheckSource = { part ->
+                singleCheckRequested = true
+                PlatformCapabilityProviders.get()
+                    .startCheckBookSource(listOf(part.bookSourceUrl))
+            },
             onDelSelection = { showDelSelection = true },
             onCancelCheckSource = { PlatformCapabilityProviders.get().cancelCheckSource() },
             // 顶栏「重新检测全部」: 不选中也一键全检。跑完本页的 CHECK_SOURCE_DONE 处理会
@@ -352,6 +379,44 @@ fun BookSourceManageRoute(
                 }
             },
             onImportOnline = { showUrlInput = true },
+            // 顶栏「导出」: 当前列表整份 (受搜索/分组筛选) 走批量导出同一条链路, 只是不看勾选
+            onExportList = {
+                val sources = screenModel.state.value.sources
+                if (sources.isEmpty()) {
+                    Toasters.get().toast(strExportEmpty)
+                } else {
+                    PlatformCapabilityProviders.get().exportBookSourceSelection(
+                        selection = sources,
+                        allCount = sources.size,
+                        sortAscending = screenModel.state.value.sortAscending,
+                        sort = screenModel.state.value.sort,
+                    )
+                }
+            },
+            // 分组标题行的导出按钮: 只导这一节 (标题回查出来的那批), 比例同样按 100% 走整份分支
+            onExportSources = { parts ->
+                if (parts.isEmpty()) {
+                    Toasters.get().toast(strExportEmpty)
+                } else {
+                    PlatformCapabilityProviders.get().exportBookSourceSelection(
+                        selection = parts,
+                        allCount = parts.size,
+                        sortAscending = screenModel.state.value.sortAscending,
+                        sort = screenModel.state.value.sort,
+                    )
+                }
+            },
+            // 行尾 ⋮「导出书源」: selection 只有这一条 → 选中比例 100%, 直接按整份导
+            // 点状态点看失败原因: 读库与解析都下沉在 CheckErrorDialog 里
+            onShowCheckError = { checkErrorTarget = it },
+            onExportSource = { part ->
+                PlatformCapabilityProviders.get().exportBookSourceSelection(
+                    selection = listOf(part),
+                    allCount = 1,
+                    sortAscending = screenModel.state.value.sortAscending,
+                    sort = screenModel.state.value.sort,
+                )
+            },
             onGroupManage = { showGroupManage = true },
             onHelp = { showHelp = true },
             onSelectActions = {
@@ -469,6 +534,12 @@ fun BookSourceManageRoute(
             cancelButton = AlertButton(stringResource(Res.string.no)),
         )
     }
+
+    // 点行首状态点: 上次检测失败的原因 (只读 + 可复制, 关掉即可)
+    CheckErrorDialog(
+        target = checkErrorTarget,
+        onDismiss = { checkErrorTarget = null },
+    )
 
     // 单条「调整分组」: 勾选已有分组 + 可顺手新建, 确定后整串覆盖写回
     adjustTarget?.let { part ->

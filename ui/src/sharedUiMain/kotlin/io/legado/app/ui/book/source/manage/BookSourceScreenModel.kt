@@ -8,6 +8,7 @@ import io.legado.app.data.entities.isVirtualPluginSource
 import io.legado.app.help.config.PreferenceProviders
 import io.legado.app.help.coroutine.IoDispatcher
 import io.legado.app.help.source.SourceHelp
+import io.legado.app.model.CheckState
 import io.legado.app.model.Debug
 import io.legado.app.ui.book.manga.extension.MangaExtensionServiceProviders
 import io.legado.app.ui.book.source.BookSourceListState
@@ -141,6 +142,9 @@ class BookSourceScreenModel(
                 SourceFilter.EnabledExplore -> appDb.bookSourceDao.flowExplore()
                 SourceFilter.DisabledExplore -> appDb.bookSourceDao.flowExplore(false)
                 is SourceFilter.Group -> appDb.bookSourceDao.flowGroupSearch(filter.name)
+                SourceFilter.CheckFailed ->
+                    appDb.bookSourceDao.flowCheckState(CheckState.FAILED)
+
                 is SourceFilter.Search -> appDb.bookSourceDao.flowSearch(filter.key)
             }
             base.map { data ->

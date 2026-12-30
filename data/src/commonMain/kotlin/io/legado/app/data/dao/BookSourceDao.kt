@@ -43,6 +43,15 @@ fun flowSearch(searchKey: String, enabled: Boolean? = null): Flow<List<BookSourc
     )
     fun flowGroupSearch(searchKey: String): Flow<List<BookSourcePart>>
 
+    /**
+     * 按校验结果筛 (io.legado.app.model.CheckState.*)。
+     *
+     * 校验完自动筛出"完全不能用"的那批 (对照旧版的 group:失效 精确筛选) ——
+     * 结果不再进分组, 只能按列筛。
+     */
+    @Query("select * from book_sources_part where checkState = :state order by customOrder asc")
+    fun flowCheckState(state: Int): Flow<List<BookSourcePart>>
+
     @Query("select * from book_sources_part where enabled = :enabled order by customOrder asc")
     fun flowEnabled(enabled: Boolean = true): Flow<List<BookSourcePart>>
 

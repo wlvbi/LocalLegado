@@ -9,10 +9,9 @@ import io.legado.app.exception.TocEmptyException
 import io.legado.app.help.source.SourceCacheProvider
 import io.legado.app.help.source.SourceCacheProviders
 import io.legado.app.help.source.exploreKinds
-import io.legado.app.model.script.JsEngines
 import io.legado.app.model.webBook.WebBook
+import io.legado.app.model.script.JsEngines
 import io.legado.app.model.webBook.pluginFilterSessionOf
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
@@ -152,29 +151,31 @@ object CheckSourceShared {
      * 内部执行:
      * 1. `withTimeout([timeout])` 调用 [doCheckSource]
      * 2. 成功: `Debug.updateFinalMessage` 写入 "校验成功"
-     * 3. 失败: 按 TimeoutCancellationException / Exception / 其他分类 addGroup，
-     *    并统一追加"失效"分组 + addErrorComment + updateFinalMessage
+     * 3. 失败: 按 [classifyCheckState] 给 source.checkState 分档 ——
+     *    连不上(超时/网络/JS)→红, 规则取不到数据→黄, 全过→绿; 并 addErrorComment +
+     *    updateFinalMessage, **不再写分组**
      * 4. 末尾同步 `source.respondTime`
      *
      * 调用方 (app 端 CheckSourceService) 仅负责并发调度 + Notification, 业务流程在本方法内完成。
      */
     suspend fun checkSource(source: BookSource) {
+        val outcome = CheckOutcome()
         kotlin.runCatching {
             withTimeout(timeout) {
-                doCheckSource(source)
+                doCheckSource(source, outcome)
             }
         }.onSuccess {
+            // 能走到这里说明一个失败项都没有 (有失败项 doCheckSource 会抛) → 能用
+            source.checkState = classifyCheckState(hardFailure = false, failed = outcome.failed)
             Debug.updateFinalMessage(source.bookSourceUrl, "校验成功")
         }.onFailure {
             currentCoroutineContext().ensureActive()
-            when {
-                it is TimeoutCancellationException -> source.addGroup("校验超时")
-                JsEngines.isJsException(it) -> source.addGroup("js失效")
-                it !is NoStackTraceException -> source.addGroup("网站失效")
-            }
-            // 统一失效分组：所有失效源都追加进"失效"组，便于按组精确筛选后一次性全删；
-            // 具体失效原因仍保留在上面各分组里（搜索/发现/目录/正文失效由 doCheckSource 写入）
-            source.addGroup("失效")
+            // 红只给"站点连不上" (超时/传输层失败/JS 报错), 判据收在 [isHardFailure] ——
+            // 规则取不到数据、规则把地址拼坏了 (OkHttp "Expected URL scheme…") 一律黄
+            source.checkState = classifyCheckState(
+                hardFailure = isHardFailure(it),
+                failed = outcome.failed,
+            )
             source.addErrorComment(it)
             Debug.updateFinalMessage(source.bookSourceUrl, "校验失败:${it.message}")
         }
@@ -182,32 +183,51 @@ object CheckSourceShared {
     }
 
     /**
+     * 一轮校验的累计计数 (单源内串行使用, 不跨源复用)。
+     *
+     * 结果只喂给 [classifyCheckState] 落 `checkState` —— **不写分组**: 分组一旦带上
+     * "失效"这类 token, 在「按书源分组折叠」下就会各自撑出一整节, 淹掉用户自己建的分组。
+     */
+    private class CheckOutcome {
+        private val reasons = mutableListOf<String>()
+
+        /** 规则级失败项数 (每项一个原因名) */
+        val failed: Int get() = reasons.size
+
+        fun fail(reason: String) {
+            reasons.add(reason)
+        }
+
+        /** 失败原因串, 用作抛出的异常文案 (→ addErrorComment 与行下"校验失败:…"提示) */
+        fun failText(): String = reasons.joinToString()
+    }
+
+    /**
      * 执行实际校验流程 (对应原 CheckSourceService.doCheckSource)。
      *
      * 顺序: startChecking → 清理标记 → 校验搜索 → 校验发现 → 检查无效分组并抛出。
      */
-    private suspend fun doCheckSource(source: BookSource) {
+    private suspend fun doCheckSource(source: BookSource, outcome: CheckOutcome) {
         Debug.startChecking(source)
+        // 清掉旧版写进分组的校验标记: 本版起结果只落 checkState, 分组从此只归用户自己管
         source.removeInvalidGroups()
         source.removeErrorComment()
         //校验搜索书籍
         if (checkSearch) {
             val searchWord = source.getCheckKeyword(keyword)
             if (!source.searchUrl.isNullOrBlank()) {
-                source.removeGroup("搜索链接规则为空")
                 val searchBooks = WebBook.getBookListAwait(
                     source,
                     searchWord,
                     pluginFilters = pluginFilterSessionOf(source),
                 ).books
                 if (searchBooks.isEmpty()) {
-                    source.addGroup("搜索失效")
+                    outcome.fail("搜索失效")
                 } else {
-                    source.removeGroup("搜索失效")
-                    checkBook(searchBooks.first().toBook(), source)
+                    checkBook(searchBooks.first().toBook(), source, outcome)
                 }
             } else {
-                source.addGroup("搜索链接规则为空")
+                outcome.fail("搜索链接规则为空")
             }
         }
         //校验发现书籍
@@ -216,9 +236,8 @@ object CheckSourceShared {
                 !it.url.isNullOrBlank()
             }?.url
             if (url.isNullOrBlank()) {
-                source.addGroup("发现规则为空")
+                outcome.fail("发现规则为空")
             } else {
-                source.removeGroup("发现规则为空")
                 val exploreBooks = WebBook.getBookListAwait(
                     source,
                     url,
@@ -226,25 +245,29 @@ object CheckSourceShared {
                     pluginFilters = pluginFilterSessionOf(source),
                 ).books
                 if (exploreBooks.isEmpty()) {
-                    source.addGroup("发现失效")
+                    outcome.fail("发现失效")
                 } else {
-                    source.removeGroup("发现失效")
-                    checkBook(exploreBooks.first().toBook(), source, false)
+                    checkBook(exploreBooks.first().toBook(), source, outcome, false)
                 }
             }
         }
-        val finalCheckMessage = source.getInvalidGroupNames()
-        if (finalCheckMessage.isNotBlank()) {
-            throw NoStackTraceException(finalCheckMessage)
+        if (outcome.failed > 0) {
+            throw NoStackTraceException(outcome.failText())
         }
     }
 
     /**
      * 校验书源的详情/目录/正文 (对应原 CheckSourceService.checkBook)。
      *
-     * 按 checkInfo/checkCategory/checkContent 开关分别校验, 失败时按 bookType 给 addGroup。
+     * 按 checkInfo/checkCategory/checkContent 开关分别校验, 失败时把原因记进 [outcome]
+     * (不再写分组), 由 [classifyCheckState] 统一分档。
      */
-    private suspend fun checkBook(book: Book, source: BookSource, isSearchBook: Boolean = true) {
+    private suspend fun checkBook(
+        book: Book,
+        source: BookSource,
+        outcome: CheckOutcome,
+        isSearchBook: Boolean = true,
+    ) {
         kotlin.runCatching {
             if (!checkInfo) {
                 return
@@ -276,14 +299,13 @@ object CheckSourceShared {
         }.onFailure {
             val bookType = if (isSearchBook) "搜索" else "发现"
             when (it) {
-                is ContentEmptyException -> source.addGroup("${bookType}正文失效")
-                is TocEmptyException -> source.addGroup("${bookType}目录失效")
+                is ContentEmptyException -> outcome.fail("${bookType}正文失效")
+                is TocEmptyException -> outcome.fail("${bookType}目录失效")
+                // 其它异常原样抛出 → 走 checkSource 的硬失败分支 (连不上/超时)
                 else -> throw it
             }
         }.onSuccess {
-            val bookType = if (isSearchBook) "搜索" else "发现"
-            source.removeGroup("${bookType}目录失效")
-            source.removeGroup("${bookType}正文失效")
+            // 详情/目录/正文都跑通: 不加分 —— 分档只看有没有失败项、是不是硬失败
         }
     }
 }

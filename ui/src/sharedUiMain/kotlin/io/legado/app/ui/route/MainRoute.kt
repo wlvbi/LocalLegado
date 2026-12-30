@@ -85,6 +85,7 @@ import io.legado.app.ui.bookshelf.ShelfScrollState
 import io.legado.app.ui.bookshelf.ShelfVideoItem
 import io.legado.app.ui.bookshelf.toCoverBook
 import io.legado.app.ui.compose.component.AlertButton
+import io.legado.app.ui.book.source.CheckErrorDialog
 import io.legado.app.ui.compose.component.AppAlertDialog
 import io.legado.app.ui.compose.component.AppSelectorDialog
 import io.legado.app.ui.compose.component.ExploreOptionsRow
@@ -1261,6 +1262,8 @@ private fun ExploreTabContent(
     var pendingDeleteSelection by remember { mutableStateOf(false) }
     var pendingRemovePin by remember { mutableStateOf<PinnedExplore?>(null) }
     var kindError by remember { mutableStateOf<ExploreKind?>(null) }
+    // 点行首状态点弹"上次检测失败原因"的目标源 (null = 不显示)
+    var checkErrorTarget by remember { mutableStateOf<BookSourcePart?>(null) }
 
     // 校验走平台能力 (桌面 DesktopCheckSource / 安卓 CheckSourceService / iOS、鸿蒙各自调度)
     val platformCapabilities = LocalPlatformCapabilities.current
@@ -1352,7 +1355,7 @@ private fun ExploreTabContent(
             }
 
             // 顶栏「重新检测全部」: 不像书源管理那样要先选中, 直接把库里全部书源丢给校验流水线。
-            // 结果回写"失效"分组后由 BookSourcePart.isCheckFailed 决定行首红/绿点
+            // 结果落 book_sources.checkState 列, 由 checkStateColor 决定行首红/橙/绿点
             override fun onRecheckAllSources() {
                 scope.launch {
                     val urls = withContext(IoDispatcher) {
@@ -1374,6 +1377,11 @@ private fun ExploreTabContent(
             // 源本身可能早已恢复 —— 为一个点重跑全量不划算, 就地单条校验即可复绿/复红。
             override fun onRecheckSource(source: BookSourcePart) {
                 platformCapabilities.startCheckBookSource(listOf(source.bookSourceUrl))
+            }
+
+            // 点状态点看失败原因: 弹窗挂在本层, 不挂行内 (行滚出视口组合释放会把弹窗带走)
+            override fun onShowCheckError(item: BookSourcePart) {
+                checkErrorTarget = item
             }
 
             // ===== 分组筛选下的批量操作 (对照书源管理 SelectActionBar) =====
@@ -1415,6 +1423,12 @@ private fun ExploreTabContent(
             }
         }
     }
+
+    // 点行首状态点: 上次检测失败的原因 (与书源管理同一个对话框)
+    CheckErrorDialog(
+        target = checkErrorTarget,
+        onDismiss = { checkErrorTarget = null },
+    )
 
     // 删除书源确认 (对照 ExploreTabState.deleteSource 的 alert)
     pendingDeleteSource?.let { src ->

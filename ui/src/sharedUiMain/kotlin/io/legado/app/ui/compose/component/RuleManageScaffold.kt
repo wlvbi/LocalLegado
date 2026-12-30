@@ -22,16 +22,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.legado.app.ui.compose.platform.rememberPainter
 import io.legado.app.ui.compose.theme.AppTheme
 import io.legado.app.ui.compose.theme.AppTheme.DesignTokens
 import legado.ui.generated.resources.Res
 import legado.ui.generated.resources.empty
+import legado.ui.generated.resources.export
 import legado.ui.generated.resources.help
+import legado.ui.generated.resources.ic_export
 import legado.ui.generated.resources.import_default_rule
 import legado.ui.generated.resources.import_local
 import legado.ui.generated.resources.import_on_line
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import sh.calvin.reorderable.ReorderableCollectionItemScope
 import sh.calvin.reorderable.ReorderableItem
@@ -135,6 +139,11 @@ fun <T> RuleManageScaffold(
     onHeaderClick: ((String) -> Unit)? = null,
     /** 已折叠的分组标题, 决定 ▸/▾ 指示方向 */
     collapsedHeaders: Set<String> = emptySet(),
+    /**
+     * 分组标题行右侧的导出按钮: 点它只导出**这一节**的数据 (书源管理按分组导出用)。
+     * null = 不显示 (原行为)。入参是标题文本, 与 [headerOf] 同源, 调用方按文本回查该节数据。
+     */
+    onHeaderExport: ((String) -> Unit)? = null,
     itemContent: @Composable ReorderableCollectionItemScope.(item: T) -> Unit,
 ) {
     // 网格条目 = 可选的分组标题 + 数据项; 标题占满整行, 数据项按列排布
@@ -191,7 +200,8 @@ fun <T> RuleManageScaffold(
                                         vertical = DesignTokens.spacingXs,
                                     )
                                 val click = onHeaderClick
-                                if (click == null) {
+                                val export = onHeaderExport
+                                if (click == null && export == null) {
                                     Text(
                                         text = entry.text,
                                         color = AppTheme.colors.accent,
@@ -200,23 +210,50 @@ fun <T> RuleManageScaffold(
                                 } else {
                                     // 折叠态只藏条目、不藏标题行:标题没了这组就再也展不开了
                                     Row(
-                                        headerMod.clickable { click(entry.text) },
+                                        if (click == null) {
+                                            headerMod
+                                        } else {
+                                            headerMod.clickable { click(entry.text) }
+                                        },
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Icon(
-                                            painter = rememberPainter(
-                                                if (entry.text in collapsedHeaders) {
-                                                    "ic_expand_more"
-                                                } else {
-                                                    "ic_expand_less"
-                                                }
-                                            ),
-                                            contentDescription = null,
-                                            tint = AppTheme.colors.accent,
-                                            modifier = Modifier.size(18.dp),
+                                        if (click != null) {
+                                            Icon(
+                                                painter = rememberPainter(
+                                                    if (entry.text in collapsedHeaders) {
+                                                        "ic_expand_more"
+                                                    } else {
+                                                        "ic_expand_less"
+                                                    }
+                                                ),
+                                                contentDescription = null,
+                                                tint = AppTheme.colors.accent,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                            Spacer(Modifier.width(DesignTokens.spacingXs))
+                                        }
+                                        // fill=false: 只给长名字留余量、不占满整行 → 导出图标紧跟
+                                        // 分组名 (而不是被推到行尾), 名字过长时省略号兜底不挤掉图标
+                                        Text(
+                                            text = entry.text,
+                                            color = AppTheme.colors.accent,
+                                            modifier = Modifier.weight(1f, fill = false),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                        Spacer(Modifier.width(DesignTokens.spacingXs))
-                                        Text(entry.text, color = AppTheme.colors.accent)
+                                        if (export != null) {
+                                            // 不用 IconButton: 它自带 48dp 最小触控尺寸, 会把标题行
+                                            // 撑高一截; 这里只给图标加 padding, 标题行高度不变
+                                            Icon(
+                                                painter = painterResource(Res.drawable.ic_export),
+                                                contentDescription = stringResource(Res.string.export),
+                                                tint = AppTheme.colors.accent,
+                                                modifier = Modifier
+                                                    .padding(start = DesignTokens.spacingXs)
+                                                    .size(18.dp)
+                                                    .clickable { export(entry.text) },
+                                            )
+                                        }
                                     }
                                 }
                             }

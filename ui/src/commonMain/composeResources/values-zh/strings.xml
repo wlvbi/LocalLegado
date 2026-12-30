@@ -98,6 +98,7 @@
     <string name="bookmark">书签</string>
     <string name="export">导出</string>
     <string name="export_md">导出(MD)</string>
+    <string name="export_book_source">导出书源</string>
     <string name="txt_toc_rule">TXT 目录规则</string>
     <string name="split_long_chapter">拆分超长章节</string>
     <string name="reverse_toc">反转目录</string>
@@ -406,6 +407,8 @@
     <string name="direct_link_upload_rule">直链上传规则</string>
     <string name="direct_link_upload_rule_summary">用于导出书源书单时生成直链 URL</string>
     <string name="check_source_config">校验设置</string>
+    <string name="check_error_title">检测失败原因</string>
+    <string name="check_error_none">没有检测失败记录</string>
     <string name="check_source_timeout">单个书源校验超时（秒）</string>
     <string name="check_source_item">校验项目</string>
     <string name="cannot_empty">输入不能为空</string>
@@ -1010,6 +1013,7 @@
 %1$s</string>
     <string name="new_book_source_added">新建书源已添加: %1$s</string>
     <string name="no_source_selected">未选中任何书源</string>
+    <string name="export_source_empty">没有可导出的书源</string>
     <string name="export_source_no_selection">导出书源: 未选中任何书源</string>
     <string name="export_source_db_empty">导出书源: 数据库查询为空</string>
     <string name="export_source_cancelled">导出书源: 用户取消选择</string>

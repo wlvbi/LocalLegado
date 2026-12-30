@@ -33,6 +33,30 @@ import kotlinx.serialization.Transient
  * 发现规则缓存原走 app 端 ACache.get("explore").getAsString(...), 下沉后改走
  * [ExploreKindsCacheProviders] provider (app 端注册转发到 ACache, 行为不变)。
  */
+/**
+ * 检测失败原因写进 `bookSourceComment` 时的行前缀 (见 [BookSource.addErrorComment])。
+ *
+ * 每轮校验开始先 [BookSource.removeErrorComment] 清掉, 所以一条源最多留一条;
+ * 点行首状态点弹"失败原因"读的就是它 (ui 侧 BookSourceManageRoute)。
+ */
+const val CHECK_ERROR_COMMENT_PREFIX = "// Error: "
+
+/**
+ * 历代**校验**写进 `bookSourceGroup` 的标记 token (含更早版本 app 端的叫法)。
+ *
+ * 校验每轮开头由 [BookSource.removeInvalidGroups] 清一次; 新结果只落 `checkState`。
+ * 清单必须精确列出 —— 做子串匹配会连坐删掉用户自己起的同名分组。
+ */
+private val CHECK_GROUP_TOKENS = listOf(
+    // 当前/上一版
+    "失效", "校验超时", "js失效", "网站失效",
+    "搜索失效", "发现失效",
+    "搜索目录失效", "搜索正文失效", "发现目录失效", "发现正文失效",
+    "搜索链接规则为空", "发现规则为空",
+    // 更早版本的叫法 (存量数据里还在)
+    "搜索失败", "搜索目录失败", "网站失败",
+).joinToString(",")
+
 @Suppress("unused")
 @Serializable
 @Entity(tableName = "book_sources")
@@ -141,7 +165,15 @@ data class BookSource(
      * 仅手动导入写入; 订阅每日自动更新走的是另一条入口, 不改批次, 否则每天都会换组。
      */
     @ColumnInfo(defaultValue = "")
-    var importBatch: String = ""
+    var importBatch: String = "",
+    /**
+     * 上次校验结果 ([io.legado.app.model.CheckState]): 0 未校验 / 1 能用 / 2 一半能用 / 3 完全不能用。
+     *
+     * 校验结果**不写进 [bookSourceGroup]**: 写进去会在「按书源分组折叠」下各自撑出一整节
+     * ("失效"/"搜索目录失败"…), 把用户自己建的分组淹掉。分组只留用户自己的, 状态点读这里。
+     */
+    @ColumnInfo(defaultValue = "0")
+    var checkState: Int = 0
 ) : BaseSource {
 
     @Ignore
@@ -323,21 +355,31 @@ data class BookSource(
         return false
     }
 
+    /**
+     * 清掉旧版**校验**写进分组的标记。
+     *
+     * 校验结果本版起只落 [checkState] (见 io.legado.app.model.CheckState), 不再写分组 ——
+     * 写了会在「按书源分组折叠」下各自撑出一整节, 淹掉用户自己建的分组。
+     * 每轮校验开头调一次, 顺手把存量源上攒下的旧标记一次性清干净。
+     *
+     * 只删 [CHECK_GROUP_TOKENS] 明列的 token, **不做子串匹配**: 用户自己叫「书源失效了」
+     * 的分组不能被连坐删掉 (旧实现 `"失效" in it` 会)。
+     */
     fun removeInvalidGroups() {
-        removeGroup(getInvalidGroupNames())
+        removeGroup(CHECK_GROUP_TOKENS)
     }
 
     fun removeErrorComment() {
         bookSourceComment = bookSourceComment
             ?.split("\n\n")
             ?.filterNot {
-                it.startsWith("// Error: ")
+                it.startsWith(CHECK_ERROR_COMMENT_PREFIX)
             }?.joinToString("\n")
     }
 
     fun addErrorComment(e: Throwable) {
         bookSourceComment =
-            "// Error: ${e.message}" + if (bookSourceComment.isNullOrBlank())
+            CHECK_ERROR_COMMENT_PREFIX + e.message + if (bookSourceComment.isNullOrBlank())
                 "" else "\n\n${bookSourceComment}"
     }
 
@@ -350,11 +392,6 @@ data class BookSource(
         return default
     }
 
-    fun getInvalidGroupNames(): String {
-        return bookSourceGroup?.splitNotBlank(AppPattern.splitGroupRegex)?.toHashSet()?.filter {
-            "失效" in it || it == "校验超时"
-        }?.joinToString() ?: ""
-    }
 
     fun equal(source: BookSource): Boolean {
         return equal(bookSourceName, source.bookSourceName)

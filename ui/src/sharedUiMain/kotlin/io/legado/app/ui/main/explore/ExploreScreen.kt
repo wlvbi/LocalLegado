@@ -74,6 +74,7 @@ import io.legado.app.ui.compose.component.listItemFocus
 import io.legado.app.ui.compose.component.toGridPackSpec
 import io.legado.app.ui.compose.platform.rememberNavigationBarPaddingValues
 import io.legado.app.ui.compose.platform.rememberPainter
+import io.legado.app.ui.book.source.checkStateColor
 import io.legado.app.ui.compose.platform.platformStatusBarPadding
 import io.legado.app.ui.compose.theme.AppTheme
 import io.legado.app.ui.compose.theme.AppTheme.DesignTokens
@@ -246,7 +247,7 @@ interface ExploreUiActions {
      * 顶栏「重新检测全部」: 不选中任何源也直接把**全部**书源跑一遍校验。
      *
      * 走的是书源管理同一套 [io.legado.app.model.CheckSourceShared] 校验流水线,
-     * 结果回写分组后由 [BookSourcePart.isCheckFailed] 决定行首状态点红/绿。
+     * 结果落 book_sources.checkState 列, 由 checkStateColor 决定行首状态点红/橙/绿。
      */
     fun onRecheckAllSources()
 
@@ -257,6 +258,14 @@ interface ExploreUiActions {
      * 红点就成了误报 —— 与其为了一个点重跑全量, 不如就地只校验这一条。
      */
     fun onRecheckSource(item: BookSourcePart)
+
+    /**
+     * 点行首状态点: 弹出这条源上次检测失败的原因。
+     *
+     * 与书源管理共用同一个 [io.legado.app.ui.book.source.CheckErrorDialog] ——
+     * 两个页面的状态点读的是同一个 checkState 列, 失败原因自然也该是同一处。
+     */
+    fun onShowCheckError(item: BookSourcePart)
 
     /** 校验进度卡上的「取消」 */
     fun onCancelRecheck()
@@ -681,17 +690,21 @@ private fun ExploreSourceItem(
                             modifier = Modifier.size(20.dp),
                         )
                     }
-                    // 检测状态点 (对照 BookSourceItem 的 iv_status): 绿=上次校验通过 红=校验失效。
-                    // 判据是持久化的"失效"分组 (CheckSourceShared.checkSource 失败时无条件打上,
-                    // 成功路径在 doCheckSource 开头清掉), 所以重启后红绿不丢 ——
-                    // 但只有点过顶栏「重新检测全部」跑过一轮才有意义, 没跑过一律绿。
+                    // 检测状态点 (对照 BookSourceItem 的 iv_status): 能用绿 / 规则取不到数据橙 / 连不上红。
+                    // 判据是持久化的 book_sources.checkState 列, 重启后颜色不丢 ——
+                    // 但只有跑过一轮校验才有意义, 没跑过 (UNKNOWN) 一律绿。
+                    // 结果不进分组: 写分组会在按分组折叠的列表里撑出"失效"一整节。
+                    // 点它看上次检测失败的原因: 可视直径只有 8dp, 先 clickable 再 padding
+                    // 把命中区撑到 16dp (padding 在 size 之前才不会把点本身画大)
                     Box(
                         Modifier
                             .align(Alignment.TopEnd)
                             .padding(end = DesignTokens.spacingXs, top = DesignTokens.spacingXs)
+                            .clickable { actions.onShowCheckError(item) }
+                            .padding(4.dp)
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(if (item.isCheckFailed()) Color(0xFFE53935) else Color(0xFF43A047)),
+                            .background(checkStateColor(item.checkState)),
                     )
                     // 菜单锚点挂本按钮 (对齐 BookSourceItemMenu 挂在三点按钮 Box 上的行为),
                     // 长按行与点三点都开同一个菜单

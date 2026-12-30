@@ -98,6 +98,7 @@
     <string name="bookmark">Bookmarks</string>
     <string name="export">Export</string>
     <string name="export_md">Export(MD)</string>
+    <string name="export_book_source">Export source</string>
     <string name="txt_toc_rule">Txt Catalog Rule</string>
     <string name="split_long_chapter">Split extra-long chapters</string>
     <string name="reverse_toc">Reverse toc</string>
@@ -406,6 +407,8 @@
     <string name="direct_link_upload_rule">Straight chain upload rule</string>
     <string name="direct_link_upload_rule_summary">Used to generate direct link url when exporting book source, book list</string>
     <string name="check_source_config">Check setting</string>
+    <string name="check_error_title">Check failed reason</string>
+    <string name="check_error_none">No failure recorded</string>
     <string name="check_source_timeout">Single book source check timeout (seconds)</string>
     <string name="check_source_item">Check item</string>
     <string name="cannot_empty">The input content cannot be empty</string>
@@ -1007,6 +1010,7 @@
     <string name="check_source_error">Book source check failed\n%1$s</string>
     <string name="new_book_source_added">New book source added: %1$s</string>
     <string name="no_source_selected">No book source selected</string>
+    <string name="export_source_empty">Nothing to export</string>
     <string name="export_source_no_selection">Export book sources: no book sources selected</string>
     <string name="export_source_db_empty">Export book sources: database query is empty</string>
     <string name="export_source_cancelled">Export book sources: user cancelled the selection</string>
