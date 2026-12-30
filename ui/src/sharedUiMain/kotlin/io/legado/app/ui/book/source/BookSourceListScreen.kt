@@ -61,6 +61,7 @@ import io.legado.app.ui.compose.theme.AppTheme.DesignTokens
 import io.legado.app.utils.toStringArray
 import kotlinx.coroutines.flow.first
 import legado.ui.generated.resources.Res
+import legado.ui.generated.resources.adjust_group
 import legado.ui.generated.resources.add_book_source
 import legado.ui.generated.resources.book_source
 import legado.ui.generated.resources.cancel
@@ -369,6 +370,9 @@ data class BookSourceListCallbacks(
     val onDebug: (BookSourcePart) -> Unit = {},
     val onLogin: (BookSourcePart) -> Unit = {},
     val onDel: (BookSourcePart) -> Unit = {},
+    /** 行尾 ⋮「调整分组」: 宿主弹 [io.legado.app.ui.book.source.AdjustSourceGroupsDialog],
+     *  确认后由宿主自己 dispatch 落库 (对话框挂在路由层, 行滚出视口组合释放会把弹窗带走) */
+    val onAdjustGroups: (BookSourcePart) -> Unit = {},
     val onDelSelection: () -> Unit = {},
     val onCancelCheckSource: () -> Unit = {},
     /**
@@ -578,6 +582,7 @@ private fun ReorderableCollectionItemScope.BookSourceItem(
     val strDelete = stringResource(Res.string.delete)
     val strEnableExplore = stringResource(Res.string.enable_explore)
     val strDisableExplore = stringResource(Res.string.disable_explore)
+    val strAdjustGroups = stringResource(Res.string.adjust_group)
     val strEdit = stringResource(Res.string.edit)
     val strMoreMenu = stringResource(Res.string.more_menu)
 
@@ -677,6 +682,7 @@ private fun ReorderableCollectionItemScope.BookSourceItem(
                     strDelete = strDelete,
                     strEnableExplore = strEnableExplore,
                     strDisableExplore = strDisableExplore,
+                    strAdjustGroups = strAdjustGroups,
                 )
             }
         }
@@ -717,6 +723,7 @@ private fun BookSourceItemMenu(
     strDelete: String,
     strEnableExplore: String,
     strDisableExplore: String,
+    strAdjustGroups: String,
 ) {
     val colors = AppTheme.colors
     AppDropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
@@ -749,6 +756,10 @@ private fun BookSourceItemMenu(
             DropdownMenuItem(onClick = { onDismiss(); callbacks.onEnableExplore(!item.enabledExplore, item) }) {
                 Text(txt, color = colors.primaryText)
             }
+        }
+        // 调整分组: 不用勾选整批、不用进书源编辑页, 就地改这一条挂了哪些组 (含新建)
+        DropdownMenuItem(onClick = { onDismiss(); callbacks.onAdjustGroups(item) }) {
+            Text(strAdjustGroups, color = colors.primaryText)
         }
     }
 }

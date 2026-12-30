@@ -24,6 +24,7 @@ import io.legado.app.model.Debug
 import io.legado.app.ui.association.ImportBookSourceItemsDialog
 import io.legado.app.ui.association.ImportBookSourceViewModelShared
 import io.legado.app.ui.book.search.SearchScope
+import io.legado.app.ui.book.source.AdjustSourceGroupsDialog
 import io.legado.app.ui.book.source.BookSourceListCallbacks
 import io.legado.app.ui.book.source.BookSourceListScreen
 import io.legado.app.ui.book.source.SourceFilter
@@ -150,6 +151,8 @@ fun BookSourceManageRoute(
     val strWrongFormat = stringResource(Res.string.wrong_format)
     // 删除确认对话框 (对照 app 端 del / delSelection 内 alert)
     var delTarget by remember { mutableStateOf<BookSourcePart?>(null) }
+    // 行尾 ⋮「调整分组」的目标源 (对话框挂在本层, 不挂行内: 行滚出视口就组合释放, 弹窗会跟着没)
+    var adjustTarget by remember { mutableStateOf<BookSourcePart?>(null) }
     var showDelSelection by remember { mutableStateOf(false) }
     // 书源分组管理对话框 (对照 app 端 GroupManageDialog; 管理 BookSource.bookSourceGroup, 非书架 BookGroup)
     var showGroupManage by remember { mutableStateOf(false) }
@@ -308,6 +311,7 @@ fun BookSourceManageRoute(
                 showSourceLogin(part.bookSourceUrl)
             },
             onDel = { delTarget = it },
+            onAdjustGroups = { adjustTarget = it },
             onDelSelection = { showDelSelection = true },
             onCancelCheckSource = { PlatformCapabilityProviders.get().cancelCheckSource() },
             // 顶栏「重新检测全部」: 不选中也一键全检。跑完本页的 CHECK_SOURCE_DONE 处理会
@@ -463,6 +467,20 @@ fun BookSourceManageRoute(
                 screenModel.dispatch(BookSourceUiEvent.Del(part))
             },
             cancelButton = AlertButton(stringResource(Res.string.no)),
+        )
+    }
+
+    // 单条「调整分组」: 勾选已有分组 + 可顺手新建, 确定后整串覆盖写回
+    adjustTarget?.let { part ->
+        AdjustSourceGroupsDialog(
+            item = part,
+            // state.groups 是"启用源"的分组; 对话框内部会把本条源已挂的分组并进来
+            groups = state.groups,
+            onConfirm = { groups ->
+                adjustTarget = null
+                screenModel.dispatch(BookSourceUiEvent.SetGroups(part, groups))
+            },
+            onDismiss = { adjustTarget = null },
         )
     }
 

@@ -440,6 +440,15 @@ class BookSourceScreenModel(
                 }
             }
 
+            // 单条「调整分组」: 整串覆盖 (对话框已按勾选算好), 空串 = 清掉全部分组
+            is BookSourceUiEvent.SetGroups -> {
+                scope.launch(IoDispatcher) {
+                    appDb.bookSourceDao.upGroup(
+                        listOf(event.item.copy(bookSourceGroup = event.groups)),
+                    )
+                }
+            }
+
             is BookSourceUiEvent.UpdateCheckSourceMsg -> {
                 _state.value =
                     _state.value.copy(checkSourceMsg = event.msg, checkSourceVisible = true)
@@ -491,6 +500,8 @@ sealed interface BookSourceUiEvent {
     object SelectionToBottom : BookSourceUiEvent
     data class SelectionAddToGroups(val groups: String) : BookSourceUiEvent
     data class SelectionRemoveFromGroups(val groups: String) : BookSourceUiEvent
+    /** 单条书源整串覆盖分组 (行尾 ⋮「调整分组」确定), groups 逗号分隔、空串=清空 */
+    data class SetGroups(val item: BookSourcePart, val groups: String) : BookSourceUiEvent
     data class UpdateCheckSourceMsg(val msg: String) : BookSourceUiEvent
     object HideCheckSource : BookSourceUiEvent
 }
