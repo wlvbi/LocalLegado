@@ -100,7 +100,7 @@ pdfbox = "3.0.8"
 jaudiotagger = "3.0.1"
 
 # ===== JS 引擎 / 加密 / 简繁转换 =====
-hutool = "5.8.22"
+hutool = "5.8.48"
 # 桌面端 JVM 用: SunJCE 无 PKCS7Padding/SM2/SM3/SM4, 书源在桌面端调这些算法时报
 # NoSuchAlgorithmException; bcprov (Oracle 签名, 通过 JCE provider 认证) 以**最低优先级**
 # 注册补齐缺口。⚠️ 必须配合 DesktopCryptoProvider.install(): 关 hutool
