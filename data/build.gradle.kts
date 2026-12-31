@@ -97,7 +97,7 @@ fun KotlinDependencyHandler.sharedJvmAndroidDeps() {
     // a(String):W.a, 真 slf4j-api 没这个签名, 装上只会把 NoClassDefFoundError 换成
     // NoSuchMethodError; 且真库在父 classloader, 父优先还会盖掉 spider 自己那份。
     // 缺的类由桌面 DexJarConverter → Slf4jShimInjector 合成回 spider 自己的 jar。
-    compileOnly("androidx.annotation:annotation:1.9.1")
+    compileOnly("androidx.annotation:annotation:1.11.0")
     api(sharedLibs.findLibrary("guava").get())
     api(project(":modules:quickjs"))
     api(sharedLibs.findLibrary("okhttp").get())

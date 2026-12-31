@@ -167,7 +167,7 @@ dependencies {
     implementation(libs.gson)
     implementation(libs.json)
     implementation(libs.nanohttpd.nanohttpd)
-    compileOnly("androidx.annotation:annotation:1.9.1")
+    compileOnly("androidx.annotation:annotation:1.11.0")
     // Compose Multiplatform 桌面端 UI (桌面 swing 集成; shared 已用 compose.material, desktop 不引 md3)
     // compose.desktop.currentOs 已弃用，显式声明 ui/foundation/material (版本取 composeMultiplatform-jvm)
     implementation("org.jetbrains.compose.ui:ui:${ohosVersion("composeMultiplatform-jvm")}")
