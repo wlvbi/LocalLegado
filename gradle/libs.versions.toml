@@ -107,7 +107,7 @@ hutool = "5.8.22"
 # GlobalBouncyCastleProvider 点名行为 + BC 追加 provider 链末尾, 否则 BC 的 RSA
 # Cipher (getBlockSize=127, SunJCE=0) 会触发 hutool 分段加密, 网易云 weapi 全部 200 空体
 # (2026-08-15 教训)。版本与本地 gradle 缓存一致。
-bouncycastle = "1.79"
+bouncycastle = "1.87"
 quickChineseTransfer = "0.2.16"
 
 # ===== 嵌入式服务 / JSON =====
