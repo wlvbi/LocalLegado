@@ -15,7 +15,7 @@ composeMultiplatform-jvm = "1.13.0"
 skiko = "0.156.1"
 # 0.46.0 编译于 Kotlin 2.4.21 (ABI 2.4.0), 可被 Kotlin 2.5.0 消费; -coil3 声明 coil-compose 3.6.3,
 # 由 catalog 的 coil3 3.7.0 统一解析。
-multiplatformMarkdown = "0.46.0"
+multiplatformMarkdown = "0.47.0"
 # coil 3.7.0 编译于 Kotlin 2.5.0 (ABI 2.5.0), 依赖 CMP 1.13.0 与 skiko 0.156.1;
 # skiko 版本归 CMP 拥有, 由 legado.compose 约定插件的 ComponentMetadataRule 统一剔除 coil3 组件元数据中的 skiko 依赖。
 # 升级守卫: 未来升级 CMP 或 coil 时, 须在 :desktop 端验证图片解码 (SkiaImageDecoder) 运行时兼容性。
