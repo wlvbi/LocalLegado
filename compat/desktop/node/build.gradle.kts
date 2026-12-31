@@ -11,7 +11,7 @@ dependencies {
     compileOnly(libs.gson)
     compileOnly(libs.json)
     compileOnly(libs.nanohttpd.nanohttpd)
-    compileOnly("androidx.annotation:annotation:1.9.1")
+    compileOnly("androidx.annotation:annotation:1.11.0")
 }
 
 tasks.jar {
