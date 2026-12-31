@@ -93,7 +93,7 @@ jobs:
           else
             ./gradlew -p compat/quickjs :jvm:packageJvmQuickJs -PskipAndroid=true -PquickjsTarget="$QUICKJS_TARGET"
           fi
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: quickjs-engine-${{ matrix.target }}
           path: compat-pack/*.zip
@@ -144,7 +144,7 @@ jobs:
           PY
       - name: Package desktop Python and Node bridges
         run: python compat/desktop/package.py --quickjs-dir quickjs
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: compat-desktop-bridges
           path: compat-pack/*.zip
@@ -231,7 +231,7 @@ jobs:
               --quickjs-sources compat/quickjs/src/main/java \
               --quickjs-libs compat-pack/quickjs-android
           done
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: compat-android
           path: compat-pack/*.apk
