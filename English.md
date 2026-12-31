@@ -5,7 +5,7 @@
 <img width="24" height="24" src="https://resources.jetbrains.com/storage/products/company/brand/logos/jb_beam.svg?_gl=1*135yekd*_ga*OTY4Mjg4NDYzLjE2Mzk0NTE3MzQ.*_ga_9J976DJZ68*MTY2OTE2MzM5Ny4xMy4wLjE2NjkxNjMzOTcuNjAuMC4w&_ga=2.257292110.451256242.1669085120-968288463.1639451734" alt="idea"/>
 </a>
 <div align="center">
-<img width="125" height="125" src="https://github.com/huajideshutiao/legado/raw/master/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="legado"/>
+<img width="125" height="125" src="https://github.com/wlvbi/LocalLegado/raw/master/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" alt="legado"/>
   
 Legado / 开源阅读
 <br>
@@ -62,11 +62,11 @@ platforms:
 
 #### Android / Desktop (Windows / macOS / Linux)
 
-* [Releases](https://github.com/huajideshutiao/legado/releases/latest)
+* [Releases](https://github.com/wlvbi/LocalLegado/releases/latest)
 
 #### iOS / HarmonyOS
 
-* Unsigned iOS IPA and HarmonyOS HAP - [multiplatform-test release](https://github.com/huajideshutiao/legado/releases/tag/multiplatform-test) (
+* Unsigned iOS IPA and HarmonyOS HAP - [multiplatform-test release](https://github.com/wlvbi/LocalLegado/releases/tag/multiplatform-test) (
   sideload the IPA with SideStore / AltStore)
 
 <a href="#readme">
@@ -88,7 +88,7 @@ platforms:
 * Legado 3.0 The API is provided via `Web way`. You can call it yourself as needed in [here](api.md). 
 * One-click import by url recall reading, url format: legado://import/{path}?src={url}
 * Path Type: bookSource,rssSource,replaceRule,textTocRule,httpTTS,theme,readConfig,dictRule,addToBookshelf,read
-* path type explanation: Book source, subscription source, replacement rules, local txt novel directory rules, online reading engine, theme, reading layout, [add to bookshelf](/app/src/main/java/io/legado/app/ui/association/AddToBookshelfDialog.kt), read directly (open reader if already on the bookshelf, otherwise fetch book info and open the detail page)
+* path type explanation: Book source, subscription source, replacement rules, local txt novel directory rules, online reading engine, theme, reading layout, [add to bookshelf](/ui/src/commonMain/kotlin/io/legado/app/ui/association/LegadoDeepLink.kt), read directly (open reader if already on the bookshelf, otherwise fetch book info and open the detail page)
 * Open a book directly by url: url format: legado://import/read?src={url} (open reader if already on
   the bookshelf, otherwise open the detail page)
 
